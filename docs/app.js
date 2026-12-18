@@ -2,7 +2,7 @@
 
 const IS_LOCAL_HOST = ["127.0.0.1", "localhost", ""].includes(window.location.hostname);
 // Set your deployed Cloudflare Worker URL here once deployed, or enter it via UI / ?api=https://...
-const DEFAULT_CLOUD_API_BASE = "";
+const DEFAULT_CLOUD_API_BASE = "https://stockalpha-api.iamlee1021.workers.dev";
 
 const DEFAULT_CLOUD_WATCHLIST = [
   "2330.TW", "2317.TW", "2454.TW", "2382.TW", "2308.TW", "2603.TW", "0050.TW", "2881.TW",
