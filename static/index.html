@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-color-mode="tw">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070b14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="StockAlpha" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <title>StockAlpha｜台美股大盤多空分析與波段策略智囊</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <!-- Sticky Top App Shell -->
+  <div class="app-header-shell">
+    <!-- Top Control Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand" onclick="switchTab('overview')" title="回到總覽">
+          <span class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="2.5" x2="12" y2="21.5"></line>
+              <path d="M16.8 6.8C16.8 4.9 14.7 3.8 12 3.8C9.3 3.8 7.4 5 7.4 7C7.4 9.2 9.4 10.1 12.2 10.8C15.1 11.5 17 12.6 17 15C17 17.3 14.9 18.7 12 18.7C9 18.7 7 17.3 6.8 15.2"></path>
+            </svg>
+          </span>
+          <div>
+            <div class="brand-title">StockAlpha</div>
+            <div class="brand-sub">台美股多空分析與策略智囊</div>
+          </div>
+        </div>
+        <div class="header-divider"></div>
+        <div class="market-pills" id="marketStatusPills">
+          <span class="status-pill"><span class="dot"></span>台股載入中...</span>
+          <span class="status-pill"><span class="dot"></span>美股載入中...</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="control-cluster">
+          <div class="updated-meta">
+            <span class="live-pulse-dot" id="livePulseDot" title="即時報價連線中"></span>
+            <span id="lastUpdatedText">連線中...</span>
+            <span class="countdown-badge" id="refreshCountdown">5s</span>
+          </div>
+          <select id="autoRefreshSelect" class="control-select" title="即時報價更新頻率">
+            <option value="5" selected>⚡ 5 秒即時</option>
+            <option value="10">⚡ 10 秒即時</option>
+            <option value="30">每 30 秒</option>
+            <option value="60">每 60 秒</option>
+            <option value="0">暫停更新</option>
+          </select>
+          <button id="btnColorMode" class="btn-ghost" title="切換台股紅漲綠跌 / 美股綠漲紅跌">
+            🇹🇼 紅漲綠跌
+          </button>
+          <button id="btnCloudApiConfig" class="btn-ghost hidden" title="設定 Cloudflare Workers 即時 API 網址">
+            ☁️ API
+          </button>
+          <button id="btnRefreshNow" class="btn-primary">
+            <span class="spin-icon" id="refreshIcon">↻</span> 立即更新
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Sleek Sliding Ticker Rail -->
+    <div class="ticker-rail-wrap" aria-label="大盤即時速覽滑軌">
+      <button id="tickerPrevBtn" class="rail-arrow rail-arrow-left hidden" aria-label="向左捲動">‹</button>
+      <section class="ticker-strip" id="tickerStrip">
+        <div class="ticker-loading">正在同步台美股大盤、VIX 恐慌指數與市場情緒...</div>
+      </section>
+      <button id="tickerNextBtn" class="rail-arrow rail-arrow-right hidden" aria-label="向右捲動">›</button>
+    </div>
+  </div>
+
+  <!-- Segmented Pill Navigation Dock -->
+  <div class="nav-dock-wrap">
+    <nav class="nav-tabs" role="tablist" id="mainNavTabs">
+      <button class="nav-tab active" data-tab="overview">
+        <span class="tab-ico">📊</span><span>總覽與多空建議</span>
+      </button>
+      <button class="nav-tab" data-tab="charts">
+        <span class="tab-ico">📈</span><span>個股技術與策略</span>
+      </button>
+      <button class="nav-tab" data-tab="screener">
+        <span class="tab-ico">🤖</span><span>AI 選股雷達</span>
+      </button>
+      <button class="nav-tab" data-tab="chips">
+        <span class="tab-ico">💰</span><span>籌碼與資金流向</span>
+      </button>
+      <button class="nav-tab" data-tab="news">
+        <span class="tab-ico">📰</span><span>即時財經新聞</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="container">
+    <!-- Cloud API Setup Banner (Only shown on GitHub Pages before Worker URL is connected) -->
+    <div id="cloudApiBanner" class="card cloud-setup-banner hidden">
+      <div class="cloud-setup-inner">
+        <div>
+          <h3>☁️ 連結 Cloudflare Workers 全球即時 API（只需設定一次）</h3>
+          <p class="card-sub">請貼上您部署好的 Cloudflare Worker 網址（例如 <code>https://stockalpha-api.你的帳號.workers.dev</code>），設定後手機 4G/5G 即可 24 小時 5 秒即時看盤！</p>
+        </div>
+        <div class="cloud-setup-form">
+          <input type="text" id="cloudApiInput" placeholder="https://stockalpha-api.xxx.workers.dev" />
+          <button id="btnSaveCloudApi" class="btn-primary">儲存並連線</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 1: OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active">
+      <!-- Executive Verdict Hero -->
+      <div class="card hero-verdict" id="verdictHero">
+        <div class="skeleton-box">正在計算台美股綜合多空評分與交易建議...</div>
+      </div>
+
+      <!-- Market 3-Horizon Playbook -->
+      <div class="grid-3" id="marketStrategiesGrid"></div>
+
+      <!-- Quick Watchlist Bull/Bear Overview Board -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>⭐ 自選個股多空建議快覽（一眼看懂多空操作方向）</h3>
+            <p class="card-sub">即時彙整您追蹤的台美股多空信號、多空力道比例與關鍵價位，點擊直接開啟詳細 K 線與策略</p>
+          </div>
+          <button class="btn-ghost btn-sm" onclick="switchTab('charts')">管理自選股與看 K 線 →</button>
+        </div>
+        <div id="overviewWatchlistBoard" class="quick-advice-grid">
+          <div class="empty-hint">載入個股多空建議中...</div>
+        </div>
+      </div>
+
+      <!-- Sentiment + VIX + Macro Row -->
+      <div class="grid-2-1">
+        <div class="card" id="sentimentCard">
+          <div class="card-header">
+            <div>
+              <h3>🌡️ 市場情緒與恐慌指標 (CNN Fear &amp; Greed)</h3>
+              <p class="card-sub">融合 7 大美股動能、選擇權與避險指標即時判讀</p>
+            </div>
+            <span class="pill-badge" id="cryptoFgBadge">Crypto F&amp;G --</span>
+          </div>
+          <div id="sentimentBody" class="card-body">載入中...</div>
+        </div>
+
+        <div class="card" id="vixCard">
+          <div class="card-header">
+            <div>
+              <h3>⚡ VIX 恐慌與宏觀風向</h3>
+              <p class="card-sub">波動率警戒、美債利率與匯率</p>
+            </div>
+          </div>
+          <div id="vixMacroBody" class="card-body">載入中...</div>
+        </div>
+      </div>
+
+      <!-- Global Indices Cards -->
+      <div class="section-title-row">
+        <h3>🌏 台美股大盤指數即時監控</h3>
+        <span class="hint-text">點擊任一指數卡片，立即查看完整 K 線、布林通道與 MACD 分析</span>
+      </div>
+      <div class="indices-grid" id="indicesGrid"></div>
+
+      <!-- Reversal Radar Feed -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>🎯 即時多空反轉訊號雷達</h3>
+            <p class="card-sub">自動偵測大盤與自選股之 MACD 背離／金死叉、KD 轉折、布林極端壓縮與 K 線吞噬型態</p>
+          </div>
+          <button class="btn-ghost btn-sm" onclick="switchTab('screener')">查看全部 AI 選股 →</button>
+        </div>
+        <div id="reversalRadarGrid" class="radar-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CHARTS & WATCHLIST -->
+    <section id="tab-charts" class="tab-panel">
+      <div class="charts-layout">
+        <!-- Left Watchlist Sidebar -->
+        <aside class="watchlist-sidebar card">
+          <div class="watchlist-top">
+            <h3>⭐ 熱門自選股</h3>
+            <button id="btnResetWatchlist" class="btn-text" title="還原預設熱門台美股清單">還原預設</button>
+          </div>
+
+          <!-- Add / Search Stock -->
+          <div class="search-box-wrap">
+            <div class="search-input-row">
+              <input
+                type="text"
+                id="stockSearchInput"
+                placeholder="輸入代號或名稱 (如 2330、台積電、NVDA)"
+                autocomplete="off"
+              />
+              <button id="btnQuickAdd" class="btn-primary btn-sm">+ 加入</button>
+            </div>
+            <div id="searchDropdown" class="search-dropdown hidden"></div>
+          </div>
+
+          <div class="filter-pills" id="watchlistMarketFilter">
+            <button class="filter-pill active" data-mkt="all">全部</button>
+            <button class="filter-pill" data-mkt="TW">🇹🇼 台股</button>
+            <button class="filter-pill" data-mkt="US">🇺🇸 美股</button>
+          </div>
+
+          <div id="watchlistItems" class="watchlist-list">
+            <div class="empty-hint">載入自選股即時報價中...</div>
+          </div>
+        </aside>
+
+        <!-- Right Main Analysis Stage -->
+        <div class="chart-stage">
+          <!-- Stock Header -->
+          <div class="card stock-header-card" id="stockHeaderCard">
+            <div class="skeleton-box">請從左側選擇標的或點擊大盤指數...</div>
+          </div>
+
+          <!-- Instant Stock Bull/Bear Advice Banner (Always Visible Above Chart!) -->
+          <div class="card stock-verdict-banner" id="stockVerdictBanner">
+            <div class="skeleton-box">正在演算個股多空操作建議...</div>
+          </div>
+
+          <!-- Interactive Chart Card -->
+          <div class="card chart-card">
+            <div class="chart-toolbar">
+              <div class="toolbar-group" id="rangeButtons">
+                <button class="tool-btn" data-range="1mo" data-interval="1d">1月</button>
+                <button class="tool-btn" data-range="3mo" data-interval="1d">3月</button>
+                <button class="tool-btn active" data-range="6mo" data-interval="1d">6月</button>
+                <button class="tool-btn" data-range="1y" data-interval="1d">1年</button>
+                <button class="tool-btn" data-range="2y" data-interval="1d">2年</button>
+                <button class="tool-btn" data-range="2y" data-interval="1wk">週K</button>
+              </div>
+              <div class="toolbar-group">
+                <label class="toggle-chip"><input type="checkbox" id="chkBB" checked /> 布林通道</label>
+                <label class="toggle-chip"><input type="checkbox" id="chkMA" checked /> MA 5/20/60</label>
+                <label class="toggle-chip"><input type="checkbox" id="chkLevels" checked /> 支撐/壓力</label>
+                <label class="toggle-chip"><input type="checkbox" id="chkMarkers" checked /> 反轉標記</label>
+              </div>
+            </div>
+
+            <div class="chart-legend" id="chartLegend">
+              <span class="leg-item"><i class="dot-ma5"></i>MA5</span>
+              <span class="leg-item"><i class="dot-ma20"></i>MA20/布林中軌</span>
+              <span class="leg-item"><i class="dot-ma60"></i>MA60</span>
+              <span class="leg-item"><i class="dot-bb"></i>布林上下軌(20,2σ)</span>
+            </div>
+
+            <div id="mainChartContainer" class="main-chart-box"></div>
+
+            <!-- Sub-indicator switcher -->
+            <div class="subchart-header">
+              <div class="toolbar-group" id="subIndicatorButtons">
+                <button class="tool-btn active" data-sub="macd">MACD (12,26,9)</button>
+                <button class="tool-btn" data-sub="kd">KD (9,3,3)</button>
+                <button class="tool-btn" data-sub="rsi">RSI (14)</button>
+              </div>
+              <span class="subchart-hint" id="subChartInfo">DIF / DEA / 柱狀動能</span>
+            </div>
+            <div id="subChartContainer" class="sub-chart-box"></div>
+          </div>
+
+          <!-- Technical Metrics + Reversals + Chips -->
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header"><h3>📐 核心技術指標與籌碼快照</h3></div>
+              <div id="stockMetricsGrid" class="metrics-grid"></div>
+            </div>
+            <div class="card">
+              <div class="card-header"><h3>🔔 多空反轉與 AI 因子拆解</h3></div>
+              <div id="stockReversalAndFactors"></div>
+            </div>
+          </div>
+
+          <!-- 3-Horizon Actionable Trading Strategies -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>🧭 波段與多週期交易策略建議（短線 / 波段 / 長線）</h3>
+                <p class="card-sub">依據 ATR 波動度、均線位階、布林通道與支撐壓力區動態演算</p>
+              </div>
+            </div>
+            <div id="stockStrategiesGrid" class="grid-3"></div>
+          </div>
+
+          <!-- Stock News (Full Width 2-Col Grid) -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>📰 個股即時相關新聞</h3>
+                <p class="card-sub">自動標記新聞多空情緒傾向，點擊開啟原始報導</p>
+              </div>
+            </div>
+            <div id="stockNewsList" class="stock-news-grid"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI SCREENER -->
+    <section id="tab-screener" class="tab-panel">
+      <div class="card">
+        <div class="screener-toolbar">
+          <div>
+            <h3>🤖 AI 五維量化多因子選股引擎</h3>
+            <p class="card-sub">綜合「趨勢排列 25%・動能擺盪 25%・布林型態 15%・量能籌碼 20%・風報比 15%」即時掃描台美股主流與自選清單</p>
+          </div>
+          <div class="screener-controls">
+            <div class="filter-pills" id="screenerMarketPills">
+              <button class="filter-pill active" data-mkt="all">全部市場</button>
+              <button class="filter-pill" data-mkt="TW">🇹🇼 台股</button>
+              <button class="filter-pill" data-mkt="US">🇺🇸 美股</button>
+            </div>
+            <div class="filter-pills" id="screenerPresetPills">
+              <button class="filter-pill active" data-preset="all">🏆 AI 綜合強勢</button>
+              <button class="filter-pill" data-preset="reversal">🔄 低檔反轉潛力</button>
+              <button class="filter-pill" data-preset="squeeze">💥 布林壓縮變盤</button>
+              <button class="filter-pill" data-preset="chips">🏦 籌碼量能強勢</button>
+              <button class="filter-pill" data-preset="bear_alert">⚠️ 弱勢空方避雷</button>
+            </div>
+          </div>
+        </div>
+        <div id="screenerStatus" class="screener-meta"></div>
+        <div class="table-wrap">
+          <table class="data-table" id="screenerTable">
+            <thead>
+              <tr>
+                <th>標的</th>
+                <th>現價 / 漲跌</th>
+                <th>AI 總分</th>
+                <th>五維評分 (趨/動/布/籌/風)</th>
+                <th>關鍵指標 (RSI / KD / %B)</th>
+                <th>多空反轉與訊號標籤</th>
+                <th>波段建議</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="screenerTbody">
+              <tr><td colspan="8" class="empty-hint">點擊後載入 AI 多因子掃描結果...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CHIPS & FUND FLOWS -->
+    <section id="tab-chips" class="tab-panel">
+      <div class="grid-2">
+        <!-- TW Institutional Chips -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>🏦 台股三大法人買賣超統計（TWSE 官方即時）</h3>
+              <p class="card-sub" id="twInstDate">資料日期：--</p>
+            </div>
+          </div>
+          <div id="twInstBody">載入中...</div>
+        </div>
+
+        <!-- TW Margin Trading -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>⚖️ 台股融資融券籌碼健康度</h3>
+              <p class="card-sub">觀察散戶槓桿變化與法人動向是否背離</p>
+            </div>
+          </div>
+          <div id="twMarginBody">載入中...</div>
+        </div>
+      </div>
+
+      <!-- TW Stock Chip Rankings -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>📊 台股個股三大法人買賣超排行 Top 10（單位：張）</h3>
+            <p class="card-sub">點擊任一股票即可跳轉檢視完整 K 線、布林通道與交易策略</p>
+          </div>
+          <div class="filter-pills" id="chipRankPills">
+            <button class="filter-pill active" data-rank="foreign_buy">外資買超</button>
+            <button class="filter-pill" data-rank="foreign_sell">外資賣超</button>
+            <button class="filter-pill" data-rank="trust_buy">投信買超</button>
+            <button class="filter-pill" data-rank="total_buy">三大法人買超</button>
+            <button class="filter-pill" data-rank="total_sell">三大法人賣超</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>股票代號 / 名稱</th>
+                <th>外資買賣超 (張)</th>
+                <th>投信買賣超 (張)</th>
+                <th>自營商 (張)</th>
+                <th>三大法人合計 (張)</th>
+                <th>分析</th>
+              </tr>
+            </thead>
+            <tbody id="chipRankTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Global / US Sector Fund Flows -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>🌊 全球與美股板塊資金流向（Risk-On vs Risk-Off 輪動熱力圖）</h3>
+            <p class="card-sub" id="flowSummaryText">分析美股 11 大板塊、半導體與債金避險資產之多週期資金輪動</p>
+          </div>
+          <span class="pill-badge" id="flowRegimeBadge">--</span>
+        </div>
+        <div id="flowHeatmapGrid" class="heatmap-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: NEWS -->
+    <section id="tab-news" class="tab-panel">
+      <div class="card">
+        <div class="news-header-row">
+          <div>
+            <h3>📰 台美股即時財經新聞與情緒脈動</h3>
+            <p class="card-sub">即時彙整各大財經媒體焦點，自動判讀偏多／偏空／中性關鍵訊號</p>
+          </div>
+          <div class="news-controls">
+            <div class="filter-pills" id="newsTopicPills">
+              <button class="filter-pill active" data-topic="all">🌐 全部焦點</button>
+              <button class="filter-pill" data-topic="tw">🇹🇼 台股專區</button>
+              <button class="filter-pill" data-topic="us">🇺🇸 美股專區</button>
+            </div>
+            <div class="search-input-row compact">
+              <input type="text" id="newsSearchInput" placeholder="關鍵字搜尋 (如 聯準會、台積電、AI)" />
+              <button id="btnNewsSearch" class="btn-primary btn-sm">搜尋</button>
+            </div>
+          </div>
+        </div>
+        <div id="newsSentimentBar" class="news-sentiment-bar"></div>
+        <div id="newsCardsGrid" class="news-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span>StockAlpha 台美股多空分析智囊｜資料來源：Yahoo Finance、台灣證券交易所 TWSE、CNN Fear &amp; Greed、Google News</span>
+    <span>⚠️ 本系統所有量化評分、AI 選股與策略價位僅供研究與決策輔助參考，不構成投資建議，交易請自負盈虧與嚴守風險控管。</span>
+  </footer>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

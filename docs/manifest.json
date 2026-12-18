@@ -1,0 +1,17 @@
+{
+  "name": "StockAlpha 台美股多空分析與策略智囊",
+  "short_name": "StockAlpha",
+  "description": "台美股大盤與個股即時多空分析、AI選股、籌碼資金流向、K線布林通道與波段交易策略",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#070b14",
+  "theme_color": "#070b14",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
