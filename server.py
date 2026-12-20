@@ -369,7 +369,7 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 self._send_file(STATIC_DIR / "index.html")
                 return
-            if path in ("/styles.css", "/app.js", "/manifest.json", "/icon.svg"):
+            if path in ("/styles.css", "/app.js", "/manifest.json", "/icon.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"):
                 self._send_file(STATIC_DIR / path.lstrip("/"))
                 return
             if path.startswith("/static/"):

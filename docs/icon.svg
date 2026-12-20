@@ -6,10 +6,9 @@
       <stop offset="100%" stop-color="#d97706"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="#070b14"/>
-  <rect x="12" y="12" width="104" height="104" rx="24" fill="url(#g)"/>
-  <g fill="none" stroke="#111827" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
-    <line x1="64" y1="28" x2="64" y2="100"/>
-    <path d="M84 44C84 35 75 30 64 30C53 30 44 36 44 45C44 55 53 59 65 62C77 65 86 70 86 81C86 91 77 97 64 97C51 97 43 91 42 82"/>
+  <rect width="128" height="128" rx="34" fill="url(#g)"/>
+  <g transform="translate(26.88,26.88) scale(3.0933)" fill="none" stroke="#111827" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="12" y1="2.5" x2="12" y2="21.5"/>
+    <path d="M16.8 6.8C16.8 4.9 14.7 3.8 12 3.8C9.3 3.8 7.4 5 7.4 7C7.4 9.2 9.4 10.1 12.2 10.8C15.1 11.5 17 12.6 17 15C17 17.3 14.9 18.7 12 18.7C9 18.7 7 17.3 6.8 15.2"/>
   </g>
 </svg>
