@@ -241,18 +241,22 @@ body {
 }
 
 .freq-select {
-  appearance: none;
-  -webkit-appearance: none;
-  background: transparent;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  appearance: none !important;
+  background: transparent !important;
+  background-image: none !important;
   border: none;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 18px 4px 4px;
+  padding: 4px 16px 4px 4px;
   cursor: pointer;
   outline: none;
   font-family: inherit;
 }
+
+.freq-select::-ms-expand { display: none; }
 
 .freq-select:hover, .freq-select:focus { color: var(--text); }
 .freq-select option { background: #0f172a; color: #f1f5f9; }
@@ -1867,30 +1871,38 @@ button {
 @media (max-width: 720px) {
   /* Un-stick header & ticker rail on phones so charts/cards get maximum screen real estate */
   .app-header-shell { position: static; }
-  .topbar { padding: 10px 12px; gap: 9px; }
-  .topbar-left { width: 100%; justify-content: space-between; gap: 8px; }
-  .topbar-right { width: 100%; justify-content: space-between; gap: 8px; }
-  .brand-title { font-size: 15.5px; }
+  .topbar { padding: 9px 12px; gap: 8px; }
+  .topbar-left { width: 100%; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
+  .topbar-right { width: 100%; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
+  .brand-title { font-size: 15px; }
   .brand-sub { display: none; }
-  .market-pills { gap: 6px; }
-  .status-pill { font-size: 11px; padding: 3px 8px; }
-  .live-capsule { flex: 1; justify-content: space-between; height: 38px; padding: 3px 5px 3px 12px; }
-  .icon-pill-btn { height: 38px; padding: 0 11px; }
-  .icon-circle-btn { width: 38px; height: 38px; }
+  .brand-icon { width: 32px; height: 32px; border-radius: 9px; }
+  .market-pills { gap: 5px; }
+  .status-pill { font-size: 10.5px; padding: 2px 7px; }
+  .live-capsule { flex: 1; min-width: 0; justify-content: space-between; height: 34px; padding: 2px 4px 2px 9px; gap: 5px; }
+  .live-time { font-size: 11px; }
+  .countdown-badge { font-size: 10px; padding: 1px 6px; }
+  .freq-select { font-size: 11px; padding: 2px 14px 2px 2px; }
+  .capsule-refresh-btn { width: 26px; height: 26px; flex-shrink: 0; }
+  .header-actions { gap: 5px; flex-shrink: 0; }
+  .icon-pill-btn { height: 34px; padding: 0 9px; font-size: 11px; gap: 4px; }
+  .icon-circle-btn { width: 34px; height: 34px; }
   .ticker-rail-wrap { padding: 0 10px; }
-  .ticker-chip { min-width: 138px; padding: 5px 9px; }
-  .nav-dock-wrap { padding: 10px 12px 2px; }
+  .ticker-chip { min-width: 132px; padding: 5px 9px; }
+  .nav-dock-wrap { padding: 8px 12px 2px; }
   .nav-tabs { width: 100%; padding: 4px; }
-  .nav-tab { padding: 9px 12px; font-size: 12.5px; min-height: 40px; }
+  .nav-tab { padding: 8px 11px; font-size: 12.5px; min-height: 38px; }
   .container { padding: 10px 12px 28px; }
-  .card { padding: 14px; }
-  .hero-verdict { padding: 15px 14px; }
+  .card { padding: 14px; min-width: 0; }
+  .verdict-grid > *, .grid-2 > *, .grid-3 > *, .grid-2-1 > * { min-width: 0; }
+  .fg-gradient-bar { min-width: 0; width: 100%; }
+  .hero-verdict { padding: 14px; }
   .filter-pill, .tool-btn { min-height: 36px; padding: 6px 12px; font-size: 12px; }
   .search-input-row.compact { width: 100%; }
   .search-input-row input { min-height: 38px; }
-  .news-grid, .stock-news-grid, .radar-grid, .quick-advice-grid { grid-template-columns: 1fr; }
+  .news-grid, .stock-news-grid, .radar-grid, .quick-advice-grid, .indices-grid { grid-template-columns: 1fr; }
   .cnn-subs, .fg-history-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .main-chart-box { height: 320px; }
+  .main-chart-box { height: 310px; }
   .orderbook-grid { grid-template-columns: 1fr; }
 }
