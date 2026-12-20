@@ -160,33 +160,34 @@ body {
 
 .market-pills {
   display: flex;
-  gap: 7px;
-  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
 }
 
 .status-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
+  padding: 3px 9px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
-  background: rgba(22, 32, 53, 0.8);
-  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(148, 163, 184, 0.12);
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .status-pill .dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--text-dim);
 }
 
 .status-pill.open {
   color: #34d399;
-  border-color: rgba(52, 211, 153, 0.35);
+  border-color: rgba(52, 211, 153, 0.28);
   background: rgba(16, 185, 129, 0.1);
 }
 
@@ -195,35 +196,140 @@ body {
   box-shadow: 0 0 8px #34d399;
 }
 
-.control-cluster {
-  display: flex;
+/* Sleek Minimalist Live Capsule Control Bar */
+.live-capsule {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 6px 4px 12px;
-  background: rgba(17, 24, 41, 0.85);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  flex-wrap: wrap;
+  height: 36px;
+  padding: 3px 4px 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-.updated-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.live-time {
   font-size: 12px;
-  color: var(--text-muted);
-  padding-right: 4px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
 }
 
 .countdown-badge {
   background: rgba(56, 189, 248, 0.12);
-  border: 1px solid rgba(56, 189, 248, 0.24);
-  padding: 1px 7px;
-  border-radius: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.capsule-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(148, 163, 184, 0.2);
+}
+
+.freq-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.freq-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 18px 4px 4px;
+  cursor: pointer;
+  outline: none;
+  font-family: inherit;
+}
+
+.freq-select:hover, .freq-select:focus { color: var(--text); }
+.freq-select option { background: #0f172a; color: #f1f5f9; }
+
+.freq-chevron {
+  position: absolute;
+  right: 3px;
+  pointer-events: none;
+  color: var(--text-dim);
+}
+
+.capsule-refresh-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.capsule-refresh-btn:hover {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 2px 10px rgba(14, 165, 233, 0.4);
+}
+
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.icon-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.icon-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+.cm-arrows {
+  display: inline-flex;
+  gap: 1px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.icon-circle-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: var(--text-muted);
+}
+
+.icon-circle-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+  border-color: rgba(148, 163, 184, 0.32);
 }
 
 .live-pulse-dot {
@@ -1761,21 +1867,16 @@ button {
 @media (max-width: 720px) {
   /* Un-stick header & ticker rail on phones so charts/cards get maximum screen real estate */
   .app-header-shell { position: static; }
-  .topbar { padding: 10px 12px; gap: 10px; }
-  .topbar-left, .topbar-right { width: 100%; max-width: 100%; gap: 8px; }
+  .topbar { padding: 10px 12px; gap: 9px; }
+  .topbar-left { width: 100%; justify-content: space-between; gap: 8px; }
+  .topbar-right { width: 100%; justify-content: space-between; gap: 8px; }
   .brand-title { font-size: 15.5px; }
-  .brand-sub { font-size: 10.5px; }
-  .market-pills { width: 100%; gap: 6px; }
+  .brand-sub { display: none; }
+  .market-pills { gap: 6px; }
   .status-pill { font-size: 11px; padding: 3px 8px; }
-  .control-cluster {
-    width: 100%;
-    max-width: 100%;
-    padding: 6px 8px;
-    gap: 6px;
-    justify-content: space-between;
-  }
-  .updated-meta { width: 100%; justify-content: space-between; padding-right: 0; }
-  .control-select, .btn-ghost, .btn-primary { min-height: 36px; font-size: 12px; }
+  .live-capsule { flex: 1; justify-content: space-between; height: 38px; padding: 3px 5px 3px 12px; }
+  .icon-pill-btn { height: 38px; padding: 0 11px; }
+  .icon-circle-btn { width: 38px; height: 38px; }
   .ticker-rail-wrap { padding: 0 10px; }
   .ticker-chip { min-width: 138px; padding: 5px 9px; }
   .nav-dock-wrap { padding: 10px 12px 2px; }

@@ -180,8 +180,8 @@ async function apiPost(url, body = {}) {
 
 function applyColorMode() {
   document.documentElement.setAttribute("data-color-mode", state.colorMode);
-  const btn = document.getElementById("btnColorMode");
-  btn.textContent = state.colorMode === "tw" ? "🇹🇼 紅漲綠跌" : "🇺🇸 綠漲紅跌";
+  const lbl = document.getElementById("colorModeLabel");
+  if (lbl) lbl.textContent = state.colorMode === "tw" ? "紅漲" : "綠漲";
   localStorage.setItem("pa_color_mode", state.colorMode);
   if (state.overview) {
     renderOverview(state.overview);
@@ -230,15 +230,17 @@ window.inspectSymbol = inspectSymbol;
 function renderMarketStatus(ms) {
   if (!ms) return;
   const pills = document.getElementById("marketStatusPills");
+  const twShort = ms.tw.open ? "盤中" : "休市";
+  const usShort = ms.us.open ? "盤中" : ms.us.extended ? (ms.us.label.includes("盤前") ? "盤前" : "盤後") : "休市";
   pills.innerHTML = `
-    <span class="status-pill ${ms.tw.open ? "open" : ""}">
-      <span class="dot"></span>台股 ${escapeHtml(ms.tw.label)}
+    <span class="status-pill ${ms.tw.open ? "open" : ""}" title="台股：${escapeHtml(ms.tw.label)}">
+      <span class="dot"></span>台股 ${twShort}
     </span>
-    <span class="status-pill ${ms.us.open ? "open" : ""}">
-      <span class="dot"></span>美股 ${escapeHtml(ms.us.label)}
+    <span class="status-pill ${ms.us.open ? "open" : ""}" title="美股：${escapeHtml(ms.us.label)}">
+      <span class="dot"></span>美股 ${usShort}
     </span>
   `;
-  document.getElementById("lastUpdatedText").textContent = `更新：${ms.updated_at.slice(11)}`;
+  document.getElementById("lastUpdatedText").textContent = ms.updated_at.slice(11);
 }
 
 function updateTickerRailArrows() {
