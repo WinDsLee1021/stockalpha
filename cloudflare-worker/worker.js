@@ -248,13 +248,20 @@ function getMarketStatus() {
   };
 }
 
-async function fetchJson(url, headers = DEFAULT_HEADERS, cacheTtl = 30) {
-  const resp = await fetch(url, {
-    headers,
-    cf: cacheTtl > 0 ? { cacheTtl, cacheEverything: true } : { cacheTtl: 0 },
-  });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return resp.json();
+async function fetchJson(url, headers = DEFAULT_HEADERS, cacheTtl = 30, timeoutMs = 6500) {
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      headers,
+      signal: ctrl.signal,
+      cf: cacheTtl > 0 ? { cacheTtl, cacheEverything: true } : { cacheTtl: 0 },
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.json();
+  } finally {
+    clearTimeout(tid);
+  }
 }
 
 async function fetchText(url, headers = DEFAULT_HEADERS, cacheTtl = 120) {
@@ -420,6 +427,7 @@ async function fetchTwMisQuotes(symbols) {
       if (price <= 0) continue;
       const change = prevClose > 0 ? price - prevClose : 0;
       const changePct = prevClose > 0 ? (change / prevClose) * 100 : 0;
+      const twIsOpen = getMarketStatus().tw.open;
       results[sym] = {
         symbol: sym,
         price: roundTo(price, 2),
@@ -427,8 +435,8 @@ async function fetchTwMisQuotes(symbols) {
         change: roundTo(change, 2),
         change_pct: roundTo(changePct, 2),
         quote_time: String(m.t || ""),
-        source: "TWSE官方即時",
-        session: "TWSE即時",
+        source: twIsOpen ? "TWSE官方即時" : "TWSE官方收盤",
+        session: twIsOpen ? "TWSE即時" : "TWSE收盤",
         orderbook: bids.length || asks.length ? { bids, asks } : null,
       };
     }
@@ -736,42 +744,110 @@ function formatRelTime(pubDate) {
   return { rel: `${Math.floor(diffMin / 1440)} 天前`, ts };
 }
 
+function formatRelTs(tsMs) {
+  if (!Number.isFinite(tsMs) || tsMs <= 0) return "";
+  const diffMin = Math.max(0, Math.floor((Date.now() - tsMs) / 60000));
+  if (diffMin < 1) return "剛剛";
+  if (diffMin < 60) return `${diffMin} 分鐘前`;
+  if (diffMin < 1440) return `${Math.floor(diffMin / 60)} 小時前`;
+  return `${Math.floor(diffMin / 1440)} 天前`;
+}
+
+function stripHtmlTags(s) {
+  return decodeXmlEntities(String(s || "").replace(/<[^>]+>/g, "")).trim();
+}
+
+async function fetchCnyesList(category, limit = 15) {
+  const url = `https://api.cnyes.com/media/api/v1/newslist/category/${category}?limit=${limit}`;
+  const d = await fetchJson(url, DEFAULT_HEADERS, 120, 3000);
+  const arr = d?.items?.data || [];
+  return arr.map((x) => {
+    const title = stripHtmlTags(x.title);
+    const ts = Number(x.publishAt || 0) * 1000;
+    return {
+      title,
+      link: x.newsId ? `https://news.cnyes.com/news/id/${x.newsId}` : "https://news.cnyes.com/",
+      source: "鉅亨網 Anue",
+      published_rel: formatRelTs(ts),
+      published_ts: ts,
+      sentiment: classifySentiment(title),
+    };
+  }).filter((x) => x.title);
+}
+
+async function fetchCnyesSearch(q, limit = 12) {
+  const url = `https://api.cnyes.com/media/api/v1/search?q=${encodeURIComponent(q)}&limit=${limit}`;
+  const d = await fetchJson(url, DEFAULT_HEADERS, 120, 3000);
+  const arr = d?.items?.data || [];
+  return arr.map((x) => {
+    const title = stripHtmlTags(x.title);
+    const ts = Number(x.publishAt || 0) * 1000;
+    return {
+      title,
+      link: x.newsId ? `https://news.cnyes.com/news/id/${x.newsId}` : "https://news.cnyes.com/",
+      source: "鉅亨網 Anue",
+      published_rel: formatRelTs(ts),
+      published_ts: ts,
+      sentiment: classifySentiment(title),
+    };
+  }).filter((x) => x.title);
+}
+
+async function fetchYahooNews(q, limit = 8) {
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=0&newsCount=${limit}`;
+  const d = await fetchJson(url, DEFAULT_HEADERS, 120, 2800);
+  return (d?.news || []).map((x) => {
+    const title = String(x.title || "").trim();
+    const ts = Number(x.providerPublishTime || 0) * 1000;
+    return {
+      title,
+      link: x.link || "https://finance.yahoo.com/",
+      source: x.publisher || "Yahoo Finance",
+      published_rel: formatRelTs(ts),
+      published_ts: ts,
+      sentiment: classifySentiment(title),
+    };
+  }).filter((x) => x.title);
+}
+
 async function fetchNews(topic = "all", query = "", limit = 18) {
-  let q = query;
-  if (!q) {
-    if (topic === "tw") q = "台股 OR 台積電 OR 外資 OR 加權指數";
-    else if (topic === "us") q = "美股 OR 輝達 OR 聯準會 OR 標普500 OR 那斯達克";
-    else q = "台股 OR 美股 OR 聯準會 OR 費半 OR AI概念股";
-  }
-  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${q} when:3d`)}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant`;
-  const items = [];
+  let rawItems = [];
   try {
-    const xml = await fetchText(url, DEFAULT_HEADERS, 180);
-    const seen = new Set();
-    const itemRegex = /<item>([\s\S]*?)<\/item>/g;
-    let m;
-    while ((m = itemRegex.exec(xml)) !== null) {
-      const block = m[1];
-      const rawTitle = decodeXmlEntities((block.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "").trim();
-      const link = decodeXmlEntities((block.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "").trim();
-      const pubDate = ((block.match(/<pubDate>([\s\S]*?)<\/pubDate>/) || [])[1] || "").trim();
-      const source = decodeXmlEntities((block.match(/<source[^>]*>([\s\S]*?)<\/source>/) || [])[1] || "").trim();
-      const cleanTitle = source ? rawTitle.replace(/\s*-\s*[^-]+$/, "").trim() : rawTitle;
-      if (!cleanTitle || seen.has(cleanTitle)) continue;
-      seen.add(cleanTitle);
-      const { rel, ts } = formatRelTime(pubDate);
-      items.push({
-        title: cleanTitle,
-        link,
-        source: source || "財經新聞",
-        published_rel: rel,
-        published_ts: ts,
-        sentiment: classifySentiment(cleanTitle),
-      });
-      if (items.length >= limit) break;
+    if (query) {
+      const cleanQ = query.replace(/\s+OR\s+.*$/i, "").replace(/\s*股價$/, "").trim();
+      const parts = query.split(/\s+OR\s+/i).map((s) => s.replace(/股價/g, "").trim()).filter(Boolean);
+      const primaryQ = parts[0] || cleanQ;
+      const tickerQ = parts[1] || primaryQ;
+      const [cn, yf] = await Promise.all([
+        fetchCnyesSearch(primaryQ, limit).catch(() => []),
+        fetchYahooNews(tickerQ, 8).catch(() => []),
+      ]);
+      rawItems = [...cn, ...yf];
+    } else if (topic === "tw") {
+      rawItems = await fetchCnyesList("tw_stock", limit).catch(() => []);
+    } else if (topic === "us") {
+      const [cn, yf] = await Promise.all([
+        fetchCnyesList("us_stock", limit).catch(() => []),
+        fetchYahooNews("S&P 500 Nasdaq", 6).catch(() => []),
+      ]);
+      rawItems = [...cn, ...yf];
+    } else {
+      const [twL, usL] = await Promise.all([
+        fetchCnyesList("tw_stock", 12).catch(() => []),
+        fetchCnyesList("us_stock", 12).catch(() => []),
+      ]);
+      rawItems = [...twL, ...usL];
     }
-    items.sort((a, b) => b.published_ts - a.published_ts);
   } catch (_) {}
+
+  const seen = new Set();
+  const items = [];
+  for (const it of rawItems.sort((a, b) => b.published_ts - a.published_ts)) {
+    if (!it.title || seen.has(it.title)) continue;
+    seen.add(it.title);
+    items.push(it);
+    if (items.length >= limit) break;
+  }
 
   const bull = items.filter((x) => x.sentiment === "bullish").length;
   const bear = items.filter((x) => x.sentiment === "bearish").length;
@@ -992,7 +1068,7 @@ function detectReversals(candles, ma5, ma20, ma60, bb, macd, kd, rsi) {
       if (bb.pct_b[i - 1] < 0.02 && bb.pct_b[i] > 0.08 && candles[i].close > candles[i].open) bull = "布林下軌反彈";
       else if (bb.pct_b[i - 1] > 0.98 && bb.pct_b[i] < 0.92 && candles[i].close < candles[i].open) bear = "布林上軌回落";
     }
-    if ((bull || bear) && (i - lastM >= 9 || i === n - 1)) {
+    if ((bull || bear) && (i - lastM >= 14 || i === n - 1)) {
       lastM = i;
       markers.push({ time: candles[i].time, type: bull ? "bullish" : "bearish", text: bull || bear });
     }
@@ -1152,14 +1228,25 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
   else if (aiScore < 32) { stance = "弱勢空頭"; stanceCode = "strong_bear"; }
   else if (aiScore < 44) { stance = "偏空警戒"; stanceCode = "bear"; }
 
-  const shortStop = roundTo(Math.max(price - 1.3 * atr0, support1 * 0.985), dec);
-  const shortTp = roundTo(Math.max(price + 2.0 * atr0, resist1), dec);
+  // Strictly guarded Short-term & Swing prices: stop < entryLo <= price < target
+  const shortStopRaw = Math.max(price * 0.90, Math.min(price * 0.985, Math.min(price - 1.25 * atr0, support1 * 0.992)));
+  const shortStop = roundTo(shortStopRaw, dec);
+  const shortEntryLo = roundTo(Math.max(shortStop * 1.008, Math.min(price * 0.995, (m5 || price) * 0.992)), dec);
+  const shortEntryHi = roundTo(Math.max(shortEntryLo, price * 1.004), dec);
+  const shortTpRaw = Math.min(price * 1.15, Math.max(price + 1.8 * atr0, resist1));
+  const shortTp = roundTo(Math.max(shortTpRaw, price * 1.025), dec);
   const shortRr = roundTo((shortTp - price) / Math.max(price - shortStop, 1e-6), 2);
-  const swingStopRaw = Math.min(support1, m60 || support1) * 0.97;
-  const swingStop = roundTo(swingStopRaw >= price * 0.97 ? price - 2.3 * atr0 : swingStopRaw, dec);
-  const swingTp = roundTo(Math.max(resist2, price + 3.8 * atr0), dec);
+
+  const swingStopCand = Math.min(support1, m60 || support1) * 0.975;
+  const swingStopRaw = Math.max(price * 0.85, Math.min(price * 0.965, swingStopCand >= price * 0.965 ? price - 2.2 * atr0 : swingStopCand));
+  const swingStop = roundTo(swingStopRaw, dec);
+  const swingEntryLo = roundTo(Math.max(swingStop * 1.015, Math.min(price * 0.99, (m20 || support1) * 0.99)), dec);
+  const swingEntryHi = roundTo(Math.max(swingEntryLo, price * 1.008), dec);
+  const swingTpCap = Math.min(price * 1.35, price + 5.5 * atr0);
+  const swingTpRaw = Math.min(swingTpCap, Math.max(resist2, price + 3.2 * atr0));
+  const swingTp = roundTo(Math.max(swingTpRaw, price * 1.06), dec);
   const swingRr = roundTo((swingTp - price) / Math.max(price - swingStop, 1e-6), 2);
-  const longDef = roundTo(Math.min(m120 || support2, support2) * 0.95, dec);
+  const longDef = roundTo(Math.max(price * 0.72, Math.min(m120 || support2, support2) * 0.95), dec);
 
   const bullReasons = [], bearReasons = [];
   if (m20 && price > m20) bullReasons.push(`站穩月線 MA20 (${roundTo(m20, dec)}) 之上`);
@@ -1237,7 +1324,7 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
         horizon: "短線 (1–5日)",
         action: (k0 > 78 || bbPb > 0.95) ? "勿追高・分批獲利" : aiScore >= 55 ? "順勢偏多操作" : aiScore < 42 ? "空手觀望 / 反彈減碼" : "區間低買高賣",
         bias: aiScore >= 55 ? "bullish" : aiScore < 42 ? "bearish" : "neutral",
-        entry_zone: `${roundTo(Math.min(price, (m5 || price) * 0.992), dec)} ~ ${roundTo(price * 1.005, dec)}`,
+        entry_zone: `${shortEntryLo} ~ ${shortEntryHi}`,
         target: shortTp, stop_loss: shortStop, rr: `1 : ${shortRr}`,
         note: `短線依據 5日線 (${roundTo(m5, dec) ?? "-"})、KD (${roundTo(k0, 0) ?? "-"}) 與 ATR 波動演算，目標 ${shortTp}、嚴守停損 ${shortStop}。`,
       },
@@ -1245,7 +1332,7 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
         horizon: "波段 (2–8週)",
         action: trendScore >= 65 && momScore >= 58 ? "沿月線波段續抱 / 拉回加碼" : trendScore <= 38 ? "保守減碼・靜待打底" : "箱型震盪・等待突破",
         bias: trendScore >= 65 ? "bullish" : trendScore <= 38 ? "bearish" : "neutral",
-        entry_zone: `${roundTo(Math.min(price, m20 || support1) * 0.985, dec)} ~ ${roundTo(Math.max(price, m20 || price) * 1.01, dec)}`,
+        entry_zone: `${swingEntryLo} ~ ${swingEntryHi}`,
         target: swingTp, stop_loss: swingStop, rr: `1 : ${swingRr}`,
         note: `月線 ${roundTo(m20, dec) ?? "-"}／季線 ${roundTo(m60, dec) ?? "-"} 為波段強弱分界，建議分批操作，跌破 ${swingStop} 退場。`,
       },
@@ -1474,10 +1561,13 @@ export default {
         const rng = qget("range", "6mo");
         const itv = qget("interval", "1d");
         const fetchRng = itv === "1d" && ["1mo", "3mo", "6mo"].includes(rng) ? "1y" : itv === "1wk" ? "5y" : rng;
-        const [ch, chips, liveMap] = await Promise.all([
+        const metaHint = getSymbolMeta(sym);
+        const newsQueryHint = `${metaHint.name} OR ${sym.replace(/\.TWO?$/, "")}`;
+        const [ch, chips, liveMap, stockNews] = await Promise.all([
           fetchYahooChart(sym, fetchRng, itv, force),
           fetchTwChips(false),
           fetchLiveQuotesBatch([sym], sym),
+          fetchNews("stock", newsQueryHint, 8).catch(() => ({ summary: { total: 0, bullish: 0, bearish: 0, neutral: 0 }, items: [] })),
         ]);
         if (!ch) return jsonResp({ error: `無法取得 ${sym} 的報價資料` }, 404);
         const liveQ = liveMap[sym];
@@ -1497,7 +1587,7 @@ export default {
           const firstT = an.series[0].time;
           an.markers = an.markers.filter((m) => m.time >= firstT);
         }
-        an.news = await fetchNews("stock", `${an.name} OR ${sym.replace(/\.TWO?$/, "")} 股價`, 8);
+        an.news = stockNews;
         an.range = rng;
         an.interval = itv;
         return jsonResp(an, 200, force ? 0 : 10);
@@ -1530,14 +1620,31 @@ export default {
 
         let filtered = list;
         if (preset === "reversal") {
-          filtered = list.filter((x) => x.reversals.some((r) => r.type === "bullish") || (x.indicators.rsi14 ?? 50) < 42 || (x.indicators.bb_pct_b ?? 50) < 25)
-            .sort((a, b) => b.ai.score - a.ai.score);
+          filtered = list
+            .filter((x) => {
+              const rsi = x.indicators.rsi14 ?? 50;
+              const pb = x.indicators.bb_pct_b ?? 50;
+              const k = x.indicators.kd_k ?? 50;
+              const hasBullRev = x.reversals.some((r) => r.type === "bullish");
+              const isLowZone = pb <= 48 || rsi <= 48 || k <= 40 || x.ai.score < 58;
+              return isLowZone && (hasBullRev || rsi <= 38 || pb <= 22 || k <= 28);
+            })
+            .sort((a, b) => {
+              const ab = a.reversals.filter((r) => r.type === "bullish").length;
+              const bb = b.reversals.filter((r) => r.type === "bullish").length;
+              return bb - ab || b.ai.score - a.ai.score;
+            });
         } else if (preset === "squeeze") {
           filtered = list.filter((x) => (x.indicators.bb_bandwidth ?? 99) < 14.5).sort((a, b) => (a.indicators.bb_bandwidth ?? 99) - (b.indicators.bb_bandwidth ?? 99));
         } else if (preset === "chips") {
           filtered = list.filter((x) => (x.chips?.total_lots ?? 0) > 100 || (x.market === "US" && x.indicators.obv_trend === "up")).sort((a, b) => b.ai.factors.volume_chips - a.ai.factors.volume_chips);
         } else if (preset === "bear_alert") {
-          filtered = list.filter((x) => x.ai.score < 46 || x.reversals.some((r) => r.type === "bearish")).sort((a, b) => a.ai.score - b.ai.score);
+          filtered = list
+            .filter((x) => {
+              const hasTrueBear = x.reversals.some((r) => r.type === "bearish" && !r.name.includes("布林上軌"));
+              return x.ai.score < 48 || (x.ai.score < 58 && hasTrueBear);
+            })
+            .sort((a, b) => a.ai.score - b.ai.score);
         } else {
           filtered = [...list].sort((a, b) => b.ai.score - a.ai.score);
         }

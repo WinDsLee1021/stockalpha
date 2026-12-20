@@ -473,11 +473,17 @@ function renderOverview(ov) {
     .filter((m) => m.symbol !== "^VIX")
     .map((m) => {
       const cls = chgClass(m.change_pct);
+      const valStr =
+        m.symbol === "^TNX"
+          ? `${fmtNum(m.price, 2)}%`
+          : ["GC=F", "CL=F", "BTC-USD"].includes(m.symbol)
+          ? `$${fmtPrice(m.price)}`
+          : fmtPrice(m.price);
       return `
         <div class="macro-tile" style="cursor:pointer" onclick="inspectSymbol('${escapeHtml(m.symbol)}')">
           <div class="macro-tile-name">${escapeHtml(m.name)}</div>
           <div class="macro-tile-row">
-            <span class="macro-tile-price">${fmtPrice(m.price)}</span>
+            <span class="macro-tile-price">${valStr}</span>
             <span class="macro-tile-chg ${cls}">${fmtPct(m.change_pct)}</span>
           </div>
         </div>
@@ -542,10 +548,43 @@ function renderOverview(ov) {
     })
     .join("");
 
-  // 6. Reversal Radar
-  const radar = ov.reversals_radar || [];
-  document.getElementById("reversalRadarGrid").innerHTML = radar.length
-    ? radar
+  // 6. Reversal Radar (merges Overview indices + Watchlist stocks!)
+  renderReversalRadar();
+}
+
+function renderReversalRadar() {
+  const el = document.getElementById("reversalRadarGrid");
+  if (!el) return;
+  const base = (state.overview && state.overview.reversals_radar) || [];
+  const combined = [...base];
+  const seen = new Set(base.map((r) => `${r.symbol}|${r.signal_name}`));
+
+  for (const w of state.watchlist || []) {
+    if (w.error || !w.reversals?.length) continue;
+    for (const sig of w.reversals) {
+      const key = `${w.symbol}|${sig.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      combined.push({
+        symbol: w.symbol,
+        name: w.name,
+        market: w.market,
+        price: w.price,
+        change_pct: w.change_pct,
+        ai_score: w.ai?.score ?? 50,
+        type: sig.type,
+        strength: sig.strength,
+        signal_name: sig.name,
+        detail: sig.detail,
+      });
+    }
+  }
+
+  combined.sort((a, b) => (a.strength === "strong" ? 0 : 1) - (b.strength === "strong" ? 0 : 1) || Math.abs(b.change_pct || 0) - Math.abs(a.change_pct || 0));
+
+  el.innerHTML = combined.length
+    ? combined
+        .slice(0, 18)
         .map((r) => {
           const rCls = r.type === "bullish" ? "bull" : r.type === "bearish" ? "bear" : "neut";
           const icon = r.type === "bullish" ? "▲ 多頭訊號" : r.type === "bearish" ? "▼ 空頭警戒" : "◆ 變盤警戒";
@@ -580,6 +619,7 @@ async function loadWatchlist(force = false) {
     state.watchlist = data.items || [];
     renderWatchlist();
     renderOverviewWatchlistBoard();
+    renderReversalRadar();
   } catch (err) {
     if (!state.isCloudMode || state.apiBase) showToast(`自選股載入失敗：${err.message}`);
   }
@@ -594,8 +634,10 @@ function renderOverviewWatchlistBoard() {
     return;
   }
   const sorted = [...valid].sort((a, b) => (b.ai.score || 0) - (a.ai.score || 0));
-  board.innerHTML = sorted
-    .slice(0, 12)
+  const shown = sorted.slice(0, 12);
+  const cntBadge = document.getElementById("overviewWlCount");
+  if (cntBadge) cntBadge.textContent = valid.length > 12 ? `前 12 / 共 ${valid.length} 檔` : `共 ${valid.length} 檔`;
+  board.innerHTML = shown
     .map((item) => {
       const cls = chgClass(item.change_pct);
       const bp = item.ai.bull_pct ?? Math.round(item.ai.score);
@@ -621,9 +663,9 @@ function renderOverviewWatchlistBoard() {
           </div>
           <div class="qa-reason" title="${escapeHtml(mainReason)}">${escapeHtml(mainReason)}</div>
           <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-dim)">
-            <span>支撐 ${item.levels?.support_1 ?? "--"}</span>
-            <span>目標 ${item.strategies?.swing?.target ?? "--"}</span>
-            <span>損 ${item.strategies?.swing?.stop_loss ?? "--"}</span>
+            <span>支撐 ${fmtPrice(item.levels?.support_1)}</span>
+            <span>目標 ${fmtPrice(item.strategies?.swing?.target)}</span>
+            <span>停損 ${fmtPrice(item.strategies?.swing?.stop_loss)}</span>
           </div>
         </div>
       `;
@@ -735,6 +777,8 @@ window.removeWatchlistSymbol = removeWatchlistSymbol;
 
 async function loadStockDetail(symbol, force = false) {
   const hdr = document.getElementById("stockHeaderCard");
+  const stage = document.getElementById("chartStage");
+  if (stage) stage.classList.add("stage-loading");
   hdr.innerHTML = `<div class="skeleton-box">正在抓取 ${escapeHtml(symbol)} 即時 K 線、布林通道、MACD、籌碼與策略...</div>`;
   try {
     const url = `/api/stock?symbol=${encodeURIComponent(symbol)}&range=${state.currentRange}&interval=${state.currentInterval}&force=${force ? 1 : 0}`;
@@ -748,6 +792,8 @@ async function loadStockDetail(symbol, force = false) {
     renderStockDetail(data);
   } catch (err) {
     hdr.innerHTML = `<div class="skeleton-box" style="color:#f43f5e">${escapeHtml(err.message)}</div>`;
+  } finally {
+    if (stage) stage.classList.remove("stage-loading");
   }
 }
 
@@ -966,6 +1012,11 @@ function renderStockDetail(d) {
       <div class="metric-sub">MA5：${ind.ma5 ?? "-"}</div>
     </div>
     ${chipTile}
+    <div class="metric-tile">
+      <div class="metric-label">波段報酬 (20日 / 60日)</div>
+      <div class="metric-val ${chgClass(d.returns?.d20)}" style="font-size:13.5px">${fmtPct(d.returns?.d20)} / ${fmtPct(d.returns?.d60)}</div>
+      <div class="metric-sub">近 5 日 ${fmtPct(d.returns?.d5)} · ATR ${ind.atr_pct ?? "--"}%</div>
+    </div>
   `;
 
   // Reversals & 5-Factor Breakdown
@@ -1102,7 +1153,7 @@ function renderStockCharts(d) {
     grid: { vertLines: { color: cols.grid }, horzLines: { color: cols.grid } },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     rightPriceScale: { borderColor: "rgba(148,163,184,0.18)" },
-    timeScale: { borderColor: "rgba(148,163,184,0.18)", timeVisible: false },
+    timeScale: { borderColor: "rgba(148,163,184,0.18)", timeVisible: false, rightOffset: 7, fixLeftEdge: true },
   };
 
   // Main chart
@@ -1282,7 +1333,7 @@ async function loadScreener(force = false) {
     );
     state.screenerLoaded = true;
     document.getElementById("screenerStatus").textContent =
-      `共即時掃描 ${data.total_scanned} 檔台美股主流與自選標的，符合條件 ${data.items.length} 檔（點擊「檢視」查看完整 K 線與策略）`;
+      `共即時掃描 ${data.total_scanned} 檔台美股主流與自選標的，符合條件 ${data.items.length} 檔（點擊「圖表策略 →」查看完整 K 線與策略）`;
 
     if (!data.items.length) {
       tbody.innerHTML = `<tr><td colspan="8" class="empty-hint">目前此濾網條件無符合標的，請切換其他策略濾網。</td></tr>`;
@@ -1290,15 +1341,16 @@ async function loadScreener(force = false) {
     }
 
     const cols = getColors();
+    const factorNames = ["趨勢", "動能", "布林", "籌碼", "風報"];
     tbody.innerHTML = data.items
       .map((it) => {
         const cls = chgClass(it.change_pct);
         const f = it.ai.factors;
         const bars = [f.trend, f.momentum, f.bollinger, f.volume_chips, f.risk_reward]
-          .map((val) => {
+          .map((val, idx) => {
             const h = Math.max(4, Math.round((val / 100) * 24));
             const c = val >= 60 ? cols.up : val < 44 ? cols.down : "#f59e0b";
-            return `<div class="mf-bar" style="height:${h}px;background:${c}" title="${val}分"></div>`;
+            return `<div class="mf-bar" style="height:${h}px;background:${c}" title="${factorNames[idx]}：${val}分"></div>`;
           })
           .join("");
 
@@ -1448,6 +1500,12 @@ function renderChipsTab(ov) {
     .join("");
 }
 
+function fmtSignedLots(v) {
+  const n = Math.round(Number(v || 0));
+  if (n === 0) return "0";
+  return `${n > 0 ? "+" : ""}${n.toLocaleString("en-US")}`;
+}
+
 function renderChipRankingTable(rankings) {
   const rows = rankings[state.chipRankKey] || [];
   const tbody = document.getElementById("chipRankTbody");
@@ -1461,10 +1519,10 @@ function renderChipRankingTable(rankings) {
       <tr>
         <td class="muted num">${idx + 1}</td>
         <td><strong>${escapeHtml(r.name)}</strong> <span class="muted">${escapeHtml(r.code)}</span></td>
-        <td class="num ${chgClass(r.foreign_lots)}" style="font-weight:700">${r.foreign_lots >= 0 ? "+" : ""}${fmtNum(r.foreign_lots, 0)}</td>
-        <td class="num ${chgClass(r.trust_lots)}">${r.trust_lots >= 0 ? "+" : ""}${fmtNum(r.trust_lots, 0)}</td>
-        <td class="num ${chgClass(r.dealer_lots)}">${r.dealer_lots >= 0 ? "+" : ""}${fmtNum(r.dealer_lots, 0)}</td>
-        <td class="num ${chgClass(r.total_lots)}" style="font-weight:700">${r.total_lots >= 0 ? "+" : ""}${fmtNum(r.total_lots, 0)}</td>
+        <td class="num ${Math.round(r.foreign_lots) === 0 ? "muted" : chgClass(r.foreign_lots)}" style="font-weight:700">${fmtSignedLots(r.foreign_lots)}</td>
+        <td class="num ${Math.round(r.trust_lots) === 0 ? "muted" : chgClass(r.trust_lots)}">${fmtSignedLots(r.trust_lots)}</td>
+        <td class="num ${Math.round(r.dealer_lots) === 0 ? "muted" : chgClass(r.dealer_lots)}">${fmtSignedLots(r.dealer_lots)}</td>
+        <td class="num ${Math.round(r.total_lots) === 0 ? "muted" : chgClass(r.total_lots)}" style="font-weight:700">${fmtSignedLots(r.total_lots)}</td>
         <td><button class="btn-ghost btn-xs" onclick="inspectSymbol('${escapeHtml(r.symbol)}')">看圖表 →</button></td>
       </tr>
     `
@@ -1548,7 +1606,8 @@ async function tickLiveQuotes() {
   try {
     const syms = collectLiveSymbols();
     const active = state.activeTab === "charts" ? state.currentSymbol : "";
-    const url = `/api/live_quotes?symbols=${encodeURIComponent(syms.join(","))}&active=${encodeURIComponent(active)}`;
+    const activeQ = active ? `&active=${encodeURIComponent(active)}` : "";
+    const url = `/api/live_quotes?symbols=${encodeURIComponent(syms.join(","))}${activeQ}`;
     const data = await apiGet(url);
     if (data.market_status) renderMarketStatus(data.market_status);
 
@@ -1659,6 +1718,12 @@ async function refreshAll(force = false) {
   }
 }
 
+function isAnyMarketActive() {
+  const ms = state.overview && state.overview.market_status;
+  if (!ms) return true;
+  return Boolean(ms.tw?.open || ms.us?.open || ms.us?.extended);
+}
+
 function startAutoRefreshLoop() {
   if (state.timerId) clearInterval(state.timerId);
   state.countdown = state.refreshIntervalSec;
@@ -1670,15 +1735,18 @@ function startAutoRefreshLoop() {
       if (dot) dot.classList.add("paused");
       return;
     }
-    if (dot) dot.classList.remove("paused");
+    const marketActive = isAnyMarketActive();
+    const effInterval = !marketActive && state.refreshIntervalSec < 60 ? 60 : state.refreshIntervalSec;
+    if (state.countdown > effInterval) state.countdown = effInterval;
+    if (dot) dot.classList.toggle("paused", !marketActive);
     state.countdown -= 1;
-    badge.textContent = `${state.countdown}s`;
+    badge.textContent = marketActive ? `${state.countdown}s` : `休市 ${state.countdown}s`;
     if (state.countdown <= 0) {
-      state.countdown = state.refreshIntervalSec;
+      state.countdown = effInterval;
       const elapsedFull = (Date.now() - state.lastFullSyncAt) / 1000;
-      if (state.refreshIntervalSec <= 10 && elapsedFull < 90) {
+      if (effInterval <= 10 && elapsedFull < 90) {
         tickLiveQuotes();
-      } else if (state.refreshIntervalSec <= 10 && elapsedFull >= 90) {
+      } else if (effInterval <= 10 && elapsedFull >= 90) {
         tickLiveQuotes();
         refreshAll(false);
       } else {
@@ -1916,8 +1984,15 @@ function bindEvents() {
     if (!state.apiBase) cloudBanner.classList.remove("hidden");
   }
   cloudBtn.addEventListener("click", () => {
-    cloudBanner.classList.toggle("hidden");
+    cloudBanner.classList.remove("hidden");
     cloudInput.value = state.apiBase || "";
+  });
+  const closeCloudBtn = document.getElementById("btnCloseCloudApi");
+  if (closeCloudBtn) {
+    closeCloudBtn.addEventListener("click", () => cloudBanner.classList.add("hidden"));
+  }
+  cloudBanner.addEventListener("click", (e) => {
+    if (e.target === cloudBanner) cloudBanner.classList.add("hidden");
   });
   document.getElementById("btnSaveCloudApi").addEventListener("click", () => {
     const raw = cloudInput.value.trim().replace(/\/+$/, "");

@@ -884,6 +884,7 @@ def fetch_tw_mis_quotes(symbols: List[str], force: bool = False) -> Dict[str, Di
             l_val = _parse_num(m.get("l")) or price
             vol_lots = int(_parse_num(m.get("v")))
 
+            tw_open = get_market_status()["tw"]["open"]
             q = {
                 "symbol": sym,
                 "price": round(price, 2),
@@ -896,8 +897,8 @@ def fetch_tw_mis_quotes(symbols: List[str], force: bool = False) -> Dict[str, Di
                 "volume": vol_lots * 1000 if sym != "^TWII" else vol_lots,
                 "volume_lots": vol_lots,
                 "quote_time": str(m.get("t") or ""),
-                "source": "TWSE官方即時",
-                "session": "TWSE即時",
+                "source": "TWSE官方即時" if tw_open else "TWSE官方收盤",
+                "session": "TWSE即時" if tw_open else "TWSE收盤",
                 "orderbook": {"bids": bids, "asks": asks} if (bids or asks) else None,
             }
             CACHE.set(f"rt:{sym}", q, 4.0)

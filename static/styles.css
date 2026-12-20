@@ -47,6 +47,11 @@ html[data-color-mode="us"] {
   padding: 0;
 }
 
+html, body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   background:
     radial-gradient(ellipse 80% 50% at 15% -10%, rgba(56, 189, 248, 0.12) 0%, transparent 55%),
@@ -404,7 +409,7 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 4px;
+  padding: 8px 32px 8px 4px;
   overflow-x: auto;
   scroll-behavior: smooth;
   scrollbar-width: none;
@@ -1421,7 +1426,8 @@ button {
 }
 .wl-remove:hover { background: rgba(244, 63, 94, 0.2); color: #f43f5e; }
 
-.chart-stage { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.chart-stage { display: flex; flex-direction: column; gap: 16px; min-width: 0; transition: opacity 0.18s ease; }
+.chart-stage.stage-loading > :not(#stockHeaderCard) { opacity: 0.32; pointer-events: none; }
 
 .stock-header-inner {
   display: flex;
@@ -1545,8 +1551,9 @@ button {
 }
 
 /* Tables */
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.data-table button { white-space: nowrap; }
 
 .data-table th {
   text-align: left;
@@ -1716,29 +1723,32 @@ button {
 
 .toast.hidden, .hidden { display: none !important; }
 
-.cloud-setup-banner {
-  margin-bottom: 14px;
-  border: 1px solid rgba(251, 191, 36, 0.45);
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12) 0%, rgba(17, 24, 41, 0.96) 65%);
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(4, 7, 15, 0.72);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
 }
 
-.cloud-setup-inner {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
+.cloud-setup-modal {
+  width: 100%;
+  max-width: 520px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: linear-gradient(135deg, rgba(17, 26, 46, 0.98) 0%, rgba(11, 17, 31, 0.99) 100%);
 }
 
 .cloud-setup-form {
   display: flex;
   gap: 8px;
-  flex: 1;
-  min-width: 260px;
-  max-width: 480px;
+  width: 100%;
+  flex-wrap: wrap;
 }
 
-.cloud-setup-form input { flex: 1; }
+.cloud-setup-form input { flex: 1; min-width: 200px; }
 
 /* Responsive */
 @media (max-width: 1120px) {
@@ -1748,10 +1758,38 @@ button {
   .header-divider { display: none; }
 }
 
-@media (max-width: 680px) {
-  .topbar { padding: 10px 14px; }
-  .nav-dock-wrap { padding: 10px 14px 2px; }
-  .container { padding: 12px 14px 32px; }
-  .control-cluster { width: 100%; justify-content: space-between; }
+@media (max-width: 720px) {
+  /* Un-stick header & ticker rail on phones so charts/cards get maximum screen real estate */
+  .app-header-shell { position: static; }
+  .topbar { padding: 10px 12px; gap: 10px; }
+  .topbar-left, .topbar-right { width: 100%; max-width: 100%; gap: 8px; }
+  .brand-title { font-size: 15.5px; }
+  .brand-sub { font-size: 10.5px; }
+  .market-pills { width: 100%; gap: 6px; }
+  .status-pill { font-size: 11px; padding: 3px 8px; }
+  .control-cluster {
+    width: 100%;
+    max-width: 100%;
+    padding: 6px 8px;
+    gap: 6px;
+    justify-content: space-between;
+  }
+  .updated-meta { width: 100%; justify-content: space-between; padding-right: 0; }
+  .control-select, .btn-ghost, .btn-primary { min-height: 36px; font-size: 12px; }
+  .ticker-rail-wrap { padding: 0 10px; }
+  .ticker-chip { min-width: 138px; padding: 5px 9px; }
+  .nav-dock-wrap { padding: 10px 12px 2px; }
+  .nav-tabs { width: 100%; padding: 4px; }
+  .nav-tab { padding: 9px 12px; font-size: 12.5px; min-height: 40px; }
+  .container { padding: 10px 12px 28px; }
+  .card { padding: 14px; }
+  .hero-verdict { padding: 15px 14px; }
+  .filter-pill, .tool-btn { min-height: 36px; padding: 6px 12px; font-size: 12px; }
+  .search-input-row.compact { width: 100%; }
+  .search-input-row input { min-height: 38px; }
+  .news-grid, .stock-news-grid, .radar-grid, .quick-advice-grid { grid-template-columns: 1fr; }
+  .cnn-subs, .fg-history-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .main-chart-box { height: 320px; }
+  .orderbook-grid { grid-template-columns: 1fr; }
 }

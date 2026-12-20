@@ -102,12 +102,15 @@
 
   <!-- Main Workspace -->
   <main class="container">
-    <!-- Cloud API Setup Banner (Only shown on GitHub Pages before Worker URL is connected) -->
-    <div id="cloudApiBanner" class="card cloud-setup-banner hidden">
-      <div class="cloud-setup-inner">
-        <div>
-          <h3>☁️ 連結 Cloudflare Workers 全球即時 API（只需設定一次）</h3>
-          <p class="card-sub">請貼上您部署好的 Cloudflare Worker 網址（例如 <code>https://stockalpha-api.你的帳號.workers.dev</code>），設定後手機 4G/5G 即可 24 小時 5 秒即時看盤！</p>
+    <!-- Cloud API Setup Modal (Centered overlay, accessible from any scroll depth) -->
+    <div id="cloudApiBanner" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="card cloud-setup-modal">
+        <div class="card-header" style="margin-bottom:10px">
+          <div>
+            <h3>☁️ 連結 Cloudflare Workers 全球即時 API</h3>
+            <p class="card-sub">貼上您的 Worker 網址（例如 <code>https://stockalpha-api.你的帳號.workers.dev</code>），設定後手機 4G/5G 即可 24H 即時看盤。</p>
+          </div>
+          <button id="btnCloseCloudApi" class="btn-ghost btn-xs" aria-label="關閉">✕</button>
         </div>
         <div class="cloud-setup-form">
           <input type="text" id="cloudApiInput" placeholder="https://stockalpha-api.xxx.workers.dev" />
@@ -130,10 +133,10 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h3>⭐ 自選個股多空建議快覽（一眼看懂多空操作方向）</h3>
+            <h3>⭐ 自選個股多空建議快覽 <span class="pill-badge" id="overviewWlCount" style="margin-left:6px">--</span></h3>
             <p class="card-sub">即時彙整您追蹤的台美股多空信號、多空力道比例與關鍵價位，點擊直接開啟詳細 K 線與策略</p>
           </div>
-          <button class="btn-ghost btn-sm" onclick="switchTab('charts')">管理自選股與看 K 線 →</button>
+          <button class="btn-ghost btn-sm" onclick="switchTab('charts')">查看全部與看 K 線 →</button>
         </div>
         <div id="overviewWatchlistBoard" class="quick-advice-grid">
           <div class="empty-hint">載入個股多空建議中...</div>
@@ -200,7 +203,7 @@
               <input
                 type="text"
                 id="stockSearchInput"
-                placeholder="輸入代號或名稱 (如 2330、台積電、NVDA)"
+                placeholder="搜尋代號/名稱 (2330、NVDA)"
                 autocomplete="off"
               />
               <button id="btnQuickAdd" class="btn-primary btn-sm">+ 加入</button>
@@ -220,7 +223,7 @@
         </aside>
 
         <!-- Right Main Analysis Stage -->
-        <div class="chart-stage">
+        <div class="chart-stage" id="chartStage">
           <!-- Stock Header -->
           <div class="card stock-header-card" id="stockHeaderCard">
             <div class="skeleton-box">請從左側選擇標的或點擊大盤指數...</div>

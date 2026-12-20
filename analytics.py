@@ -222,7 +222,7 @@ def _detect_reversals_and_markers(
             elif pb1 > 0.98 and pb0 < 0.92 and candles[i]["close"] < candles[i]["open"]:
                 bear_hit = "布林上軌回落"
 
-        if (bull_hit or bear_hit) and (i - last_marker_i >= 9 or i == n - 1):
+        if (bull_hit or bear_hit) and (i - last_marker_i >= 14 or i == n - 1):
             last_marker_i = i
             if bull_hit:
                 markers.append({
@@ -632,11 +632,11 @@ def analyze_symbol(
     a = atr0 if (atr0 and atr0 > 0) else price * 0.022
     dec = 2 if price < 500 else 1
 
-    # Short-term (1-5 trading days)
-    short_stop = round(max(price - 1.3 * a, support_1 * 0.985), dec)
-    short_tp = round(max(price + 2.0 * a, resistance_1), dec)
-    short_entry_lo = round(min(price, (m5 or price) * 0.992), dec)
-    short_entry_hi = round(price * 1.005, dec)
+    # Short-term (1-5 trading days) with strict stop < entry_lo <= price < tp guardrail
+    short_stop = round(max(price * 0.90, min(price * 0.985, min(price - 1.25 * a, support_1 * 0.992))), dec)
+    short_entry_lo = round(max(short_stop * 1.008, min(price * 0.995, (m5 or price) * 0.992)), dec)
+    short_entry_hi = round(max(short_entry_lo, price * 1.004), dec)
+    short_tp = round(max(price * 1.025, min(price * 1.15, max(price + 1.8 * a, resistance_1))), dec)
     short_rr = round((short_tp - price) / max(price - short_stop, 1e-6), 2)
 
     if (k0 is not None and k0 > 78) or (bb_pb is not None and bb_pb > 0.95):
@@ -656,13 +656,13 @@ def analyze_symbol(
         short_bias = "neutral"
         short_note = f"短線整理格局，可沿支撐 {round(support_1, dec)} 低接、壓力 {round(resistance_1, dec)} 減碼，跌破 {short_stop} 即刻停損。"
 
-    # Swing (2-8 weeks)
-    swing_entry_lo = round(min(price, m20 or support_1) * 0.985, dec)
-    swing_entry_hi = round(max(price, m20 or price) * 1.01, dec)
-    swing_stop = round(min(support_1, (m60 or support_1)) * 0.97, dec)
-    if swing_stop >= price * 0.97:
-        swing_stop = round(price - 2.3 * a, dec)
-    swing_tp = round(max(resistance_2, price + 3.8 * a), dec)
+    # Swing (2-8 weeks) with realistic ATR target cap & stop < entry_lo guardrail
+    swing_stop_cand = min(support_1, (m60 or support_1)) * 0.975
+    swing_stop = round(max(price * 0.85, min(price * 0.965, (price - 2.2 * a) if swing_stop_cand >= price * 0.965 else swing_stop_cand)), dec)
+    swing_entry_lo = round(max(swing_stop * 1.015, min(price * 0.99, (m20 or support_1) * 0.99)), dec)
+    swing_entry_hi = round(max(swing_entry_lo, price * 1.008), dec)
+    swing_tp_cap = min(price * 1.35, price + 5.5 * a)
+    swing_tp = round(max(price * 1.06, min(swing_tp_cap, max(resistance_2, price + 3.2 * a))), dec)
     swing_rr = round((swing_tp - price) / max(price - swing_stop, 1e-6), 2)
 
     if trend_score >= 65 and mom_score >= 58:

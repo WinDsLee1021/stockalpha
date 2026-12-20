@@ -263,9 +263,18 @@ def _build_screener(market: str = "all", preset: str = "all", force: bool = Fals
     if preset == "reversal":
         filtered = [
             x for x in analyzed
-            if any(s["type"] == "bullish" for s in x.get("reversals", []))
-            or (x["indicators"].get("rsi14") is not None and x["indicators"]["rsi14"] < 42)
-            or (x["indicators"].get("bb_pct_b") is not None and x["indicators"]["bb_pct_b"] < 25)
+            if (
+                (x["indicators"].get("bb_pct_b") or 50) <= 48
+                or (x["indicators"].get("rsi14") or 50) <= 48
+                or (x["indicators"].get("kd_k") or 50) <= 40
+                or x["ai"]["score"] < 58
+            )
+            and (
+                any(s["type"] == "bullish" for s in x.get("reversals", []))
+                or (x["indicators"].get("rsi14") is not None and x["indicators"]["rsi14"] <= 38)
+                or (x["indicators"].get("bb_pct_b") is not None and x["indicators"]["bb_pct_b"] <= 22)
+                or (x["indicators"].get("kd_k") is not None and x["indicators"]["kd_k"] <= 28)
+            )
         ]
         filtered.sort(key=lambda x: (len([s for s in x["reversals"] if s["type"] == "bullish"]), x["ai"]["score"]), reverse=True)
     elif preset == "squeeze":
@@ -284,7 +293,8 @@ def _build_screener(market: str = "all", preset: str = "all", force: bool = Fals
     elif preset == "bear_alert":
         filtered = [
             x for x in analyzed
-            if x["ai"]["score"] < 46 or any(s["type"] == "bearish" for s in x.get("reversals", []))
+            if x["ai"]["score"] < 48
+            or (x["ai"]["score"] < 58 and any(s["type"] == "bearish" and "布林上軌" not in s["name"] for s in x.get("reversals", [])))
         ]
         filtered.sort(key=lambda x: x["ai"]["score"])
     else:
