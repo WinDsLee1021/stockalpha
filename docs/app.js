@@ -55,6 +55,7 @@ const state = {
   screenerMarket: "all",
   screenerPreset: "all",
   screenerLoaded: false,
+  screenerItems: [],
   chipRankKey: "foreign_buy",
   newsTopic: "all",
   newsLoaded: false,
@@ -195,6 +196,8 @@ function applyColorMode() {
 function findCachedStockPreview(symbol) {
   const fromWl = (state.watchlist || []).find((x) => x.symbol === symbol && !x.error);
   if (fromWl) return fromWl;
+  const fromScr = (state.screenerItems || []).find((x) => x.symbol === symbol);
+  if (fromScr) return fromScr;
   const fromIdx = ((state.overview && state.overview.indices) || []).find((x) => x.symbol === symbol);
   if (fromIdx) return fromIdx;
   const fromMacro = ((state.overview && state.overview.macro) || []).find((x) => x.symbol === symbol);
@@ -1412,8 +1415,9 @@ async function loadScreener(force = false) {
       `/api/screener?market=${state.screenerMarket}&preset=${state.screenerPreset}&force=${force ? 1 : 0}${extraSyms}`
     );
     state.screenerLoaded = true;
+    state.screenerItems = data.items || [];
     document.getElementById("screenerStatus").textContent =
-      `共即時掃描 ${data.total_scanned} 檔台美股主流與自選標的，符合條件 ${data.items.length} 檔（點擊「圖表策略 →」查看完整 K 線與策略）`;
+      `共即時掃描 ${data.total_scanned} 檔台美股主流與自選標的，符合條件 ${data.items.length} 檔（點擊任一標的名稱或列即可跳轉至個股技術與策略）`;
 
     if (!data.items.length) {
       tbody.innerHTML = `<tr><td colspan="8" class="empty-hint">目前此濾網條件無符合標的，請切換其他策略濾網。</td></tr>`;
@@ -1443,9 +1447,9 @@ async function loadScreener(force = false) {
           .join("");
 
         return `
-          <tr>
-            <td>
-              <div style="font-weight:700">${escapeHtml(it.name)}</div>
+          <tr class="clickable-row" onclick="inspectSymbol('${escapeHtml(it.symbol)}')" title="點擊檢視 ${escapeHtml(it.name)} 技術與策略">
+            <td class="stock-link-cell">
+              <div class="stock-link-title">${escapeHtml(it.name)} <span class="link-arrow">↗</span></div>
               <div class="muted" style="font-size:11.5px">${escapeHtml(it.symbol)} · ${escapeHtml(it.sector)}</div>
             </td>
             <td class="num">
@@ -1464,10 +1468,10 @@ async function loadScreener(force = false) {
             <td style="max-width:230px">${tagsHtml || '<span class="muted">-</span>'}</td>
             <td style="font-size:12px;max-width:170px">
               <div style="font-weight:600">${escapeHtml(it.strategies.swing.action)}</div>
-              <div class="muted">目標 ${it.strategies.swing.target} / 損 ${it.strategies.swing.stop_loss}</div>
+              <div class="muted">目標 ${it.strategies.swing.target} / 停損 ${it.strategies.swing.stop_loss}</div>
             </td>
             <td>
-              <button class="btn-ghost btn-sm" onclick="inspectSymbol('${escapeHtml(it.symbol)}')">圖表策略 →</button>
+              <button class="btn-ghost btn-sm" onclick="event.stopPropagation(); inspectSymbol('${escapeHtml(it.symbol)}')">圖表策略 →</button>
             </td>
           </tr>
         `;
@@ -1596,14 +1600,17 @@ function renderChipRankingTable(rankings) {
   tbody.innerHTML = rows
     .map(
       (r, idx) => `
-      <tr>
+      <tr class="clickable-row" onclick="inspectSymbol('${escapeHtml(r.symbol)}')" title="點擊檢視 ${escapeHtml(r.name)} 技術與策略">
         <td class="muted num">${idx + 1}</td>
-        <td><strong>${escapeHtml(r.name)}</strong> <span class="muted">${escapeHtml(r.code)}</span></td>
+        <td class="stock-link-cell">
+          <strong class="stock-link-title">${escapeHtml(r.name)} <span class="link-arrow">↗</span></strong>
+          <span class="muted">${escapeHtml(r.code)}</span>
+        </td>
         <td class="num ${Math.round(r.foreign_lots) === 0 ? "muted" : chgClass(r.foreign_lots)}" style="font-weight:700">${fmtSignedLots(r.foreign_lots)}</td>
         <td class="num ${Math.round(r.trust_lots) === 0 ? "muted" : chgClass(r.trust_lots)}">${fmtSignedLots(r.trust_lots)}</td>
         <td class="num ${Math.round(r.dealer_lots) === 0 ? "muted" : chgClass(r.dealer_lots)}">${fmtSignedLots(r.dealer_lots)}</td>
         <td class="num ${Math.round(r.total_lots) === 0 ? "muted" : chgClass(r.total_lots)}" style="font-weight:700">${fmtSignedLots(r.total_lots)}</td>
-        <td><button class="btn-ghost btn-xs" onclick="inspectSymbol('${escapeHtml(r.symbol)}')">看圖表 →</button></td>
+        <td><button class="btn-ghost btn-xs" onclick="event.stopPropagation(); inspectSymbol('${escapeHtml(r.symbol)}')">看圖表 →</button></td>
       </tr>
     `
     )
