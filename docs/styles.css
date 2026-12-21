@@ -1547,6 +1547,25 @@ button {
   flex-wrap: wrap;
 }
 
+.stock-header-card {
+  scroll-margin-top: 120px;
+}
+
+@keyframes stockFocusPulse {
+  0% {
+    border-color: rgba(56, 189, 248, 0.9);
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28), var(--shadow);
+  }
+  100% {
+    border-color: var(--border);
+    box-shadow: var(--card-sheen), var(--shadow);
+  }
+}
+
+.stock-focus-flash {
+  animation: stockFocusPulse 1.15s ease-out;
+}
+
 .stock-title-block h2 { font-size: 21px; font-weight: 800; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .stock-price-big { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
 

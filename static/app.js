@@ -192,7 +192,31 @@ function applyColorMode() {
   }
 }
 
-function switchTab(tabName) {
+function scrollToStockHeader(highlight = true) {
+  requestAnimationFrame(() => {
+    const hdr = document.getElementById("stockHeaderCard");
+    if (!hdr) return;
+    const shell = document.querySelector(".app-header-shell");
+    const isSticky = shell && getComputedStyle(shell).position === "sticky";
+    const offset = isSticky ? shell.getBoundingClientRect().height + 12 : 10;
+    const targetTop = Math.max(0, window.scrollY + hdr.getBoundingClientRect().top - offset);
+    window.scrollTo({ top: targetTop, behavior: "smooth" });
+
+    // Keep the active stock visible inside the watchlist sidebar too
+    const activeWl = document.querySelector("#watchlistItems .wl-card.active");
+    if (activeWl) {
+      try { activeWl.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) {}
+    }
+
+    if (highlight) {
+      hdr.classList.remove("stock-focus-flash");
+      void hdr.offsetWidth;
+      hdr.classList.add("stock-focus-flash");
+    }
+  });
+}
+
+function switchTab(tabName, skipTopScroll = false) {
   state.activeTab = tabName;
   document.querySelectorAll(".nav-tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tabName);
@@ -200,6 +224,10 @@ function switchTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `tab-${tabName}`);
   });
+
+  if (!skipTopScroll && window.scrollY > 120) {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   if (tabName === "charts") {
     if (!state.watchlist.length) loadWatchlist(false);
@@ -218,8 +246,10 @@ window.switchTab = switchTab;
 
 function inspectSymbol(symbol) {
   state.currentSymbol = symbol;
-  switchTab("charts");
-  loadStockDetail(symbol);
+  switchTab("charts", true);
+  renderWatchlist();
+  loadStockDetail(symbol).then(() => scrollToStockHeader(true));
+  scrollToStockHeader(true);
 }
 window.inspectSymbol = inspectSymbol;
 
@@ -715,7 +745,10 @@ function renderWatchlist() {
 function selectWatchlistSymbol(sym) {
   state.currentSymbol = sym;
   renderWatchlist();
-  loadStockDetail(sym);
+  loadStockDetail(sym).then(() => {
+    if (window.innerWidth <= 1120) scrollToStockHeader(true);
+  });
+  if (window.innerWidth <= 1120) scrollToStockHeader(true);
 }
 window.selectWatchlistSymbol = selectWatchlistSymbol;
 
