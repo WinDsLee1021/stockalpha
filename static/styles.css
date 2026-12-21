@@ -84,11 +84,11 @@ body {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(7, 11, 20, 0.84);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  background: rgba(9, 14, 26, 0.97);
   border-bottom: 1px solid var(--border);
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+  transform: translateZ(0);
+  backface-visibility: hidden;
 }
 
 .topbar {
@@ -357,23 +357,17 @@ body {
 }
 
 @keyframes flashUp {
-  0% { background-color: var(--up-bg); box-shadow: 0 0 0 2px var(--up-border); }
-  100% { background-color: transparent; box-shadow: none; }
+  0% { opacity: 0.72; }
+  100% { opacity: 1; }
 }
 
 @keyframes flashDown {
-  0% { background-color: var(--down-bg); box-shadow: 0 0 0 2px var(--down-border); }
-  100% { background-color: transparent; box-shadow: none; }
+  0% { opacity: 0.72; }
+  100% { opacity: 1; }
 }
 
-.tick-flash-up {
-  animation: flashUp 0.85s ease-out;
-  border-radius: 6px;
-}
-
-.tick-flash-down {
-  animation: flashDown 0.85s ease-out;
-  border-radius: 6px;
+.tick-flash-up, .tick-flash-down {
+  transition: color 0.25s ease;
 }
 
 .live-session-tag {
@@ -685,7 +679,6 @@ button {
 
 .tab-panel.active {
   display: flex;
-  animation: fadeSlideIn 0.2s ease;
 }
 
 @keyframes fadeSlideIn {
@@ -1549,21 +1542,8 @@ button {
 
 .stock-header-card {
   scroll-margin-top: 120px;
-}
-
-@keyframes stockFocusPulse {
-  0% {
-    border-color: rgba(56, 189, 248, 0.9);
-    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28), var(--shadow);
-  }
-  100% {
-    border-color: var(--border);
-    box-shadow: var(--card-sheen), var(--shadow);
-  }
-}
-
-.stock-focus-flash {
-  animation: stockFocusPulse 1.15s ease-out;
+  min-height: 84px;
+  border-color: rgba(56, 189, 248, 0.24);
 }
 
 .stock-title-block h2 { font-size: 21px; font-weight: 800; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

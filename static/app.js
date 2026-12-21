@@ -192,7 +192,47 @@ function applyColorMode() {
   }
 }
 
-function scrollToStockHeader(highlight = true) {
+function findCachedStockPreview(symbol) {
+  const fromWl = (state.watchlist || []).find((x) => x.symbol === symbol && !x.error);
+  if (fromWl) return fromWl;
+  const fromIdx = ((state.overview && state.overview.indices) || []).find((x) => x.symbol === symbol);
+  if (fromIdx) return fromIdx;
+  const fromMacro = ((state.overview && state.overview.macro) || []).find((x) => x.symbol === symbol);
+  if (fromMacro) return fromMacro;
+  return null;
+}
+
+function renderInstantStockHeaderPreview(symbol) {
+  const hdr = document.getElementById("stockHeaderCard");
+  if (!hdr) return;
+  const cached = findCachedStockPreview(symbol);
+  if (!cached) {
+    hdr.innerHTML = `<div class="stock-header-inner"><div class="stock-title-block"><h2>${escapeHtml(symbol)} <span class="muted" style="font-size:13px;font-weight:500">載入詳細技術與策略中...</span></h2></div></div>`;
+    return;
+  }
+  const cls = chgClass(cached.change_pct);
+  const aiBadge = cached.ai
+    ? `<span class="pill-badge ${stanceBadgeClass(cached.ai.stance_code)}">AI ${cached.ai.score} 分 · ${escapeHtml(cached.ai.stance)}</span>`
+    : "";
+  hdr.innerHTML = `
+    <div class="stock-header-inner">
+      <div class="stock-title-block">
+        <h2>
+          ${escapeHtml(cached.name || symbol)}
+          <span class="muted" style="font-size:15px;font-weight:600">${escapeHtml(cached.symbol)}</span>
+          ${aiBadge}
+        </h2>
+        <div class="muted" style="font-size:12px;margin-top:3px">正在同步最新 K 線、布林通道與多空策略...</div>
+      </div>
+      <div style="text-align:right">
+        <div class="stock-price-big ${cls}">${fmtPrice(cached.price)}</div>
+        <div class="${cls}" style="font-weight:700;font-size:13.5px">${fmtPct(cached.change_pct)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function scrollToStockHeader() {
   requestAnimationFrame(() => {
     const hdr = document.getElementById("stockHeaderCard");
     if (!hdr) return;
@@ -205,13 +245,7 @@ function scrollToStockHeader(highlight = true) {
     // Keep the active stock visible inside the watchlist sidebar too
     const activeWl = document.querySelector("#watchlistItems .wl-card.active");
     if (activeWl) {
-      try { activeWl.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) {}
-    }
-
-    if (highlight) {
-      hdr.classList.remove("stock-focus-flash");
-      void hdr.offsetWidth;
-      hdr.classList.add("stock-focus-flash");
+      try { activeWl.scrollIntoView({ block: "nearest" }); } catch (_) {}
     }
   });
 }
@@ -234,7 +268,7 @@ function switchTab(tabName, skipTopScroll = false) {
     if (!state.currentStockData) {
       loadStockDetail(state.currentSymbol);
     } else {
-      setTimeout(() => resizeCharts(), 50);
+      requestAnimationFrame(() => resizeCharts());
     }
   } else if (tabName === "screener" && !state.screenerLoaded) {
     loadScreener(false);
@@ -248,8 +282,9 @@ function inspectSymbol(symbol) {
   state.currentSymbol = symbol;
   switchTab("charts", true);
   renderWatchlist();
-  loadStockDetail(symbol).then(() => scrollToStockHeader(true));
-  scrollToStockHeader(true);
+  renderInstantStockHeaderPreview(symbol);
+  scrollToStockHeader();
+  loadStockDetail(symbol);
 }
 window.inspectSymbol = inspectSymbol;
 
@@ -745,10 +780,9 @@ function renderWatchlist() {
 function selectWatchlistSymbol(sym) {
   state.currentSymbol = sym;
   renderWatchlist();
-  loadStockDetail(sym).then(() => {
-    if (window.innerWidth <= 1120) scrollToStockHeader(true);
-  });
-  if (window.innerWidth <= 1120) scrollToStockHeader(true);
+  renderInstantStockHeaderPreview(sym);
+  if (window.innerWidth <= 1120) scrollToStockHeader();
+  loadStockDetail(sym);
 }
 window.selectWatchlistSymbol = selectWatchlistSymbol;
 
@@ -810,23 +844,30 @@ async function removeWatchlistSymbol(sym) {
 }
 window.removeWatchlistSymbol = removeWatchlistSymbol;
 
-async function loadStockDetail(symbol, force = false) {
+async function loadStockDetail(symbol, force = false, silent = false) {
   const hdr = document.getElementById("stockHeaderCard");
   const stage = document.getElementById("chartStage");
-  if (stage) stage.classList.add("stage-loading");
-  hdr.innerHTML = `<div class="skeleton-box">正在抓取 ${escapeHtml(symbol)} 即時 K 線、布林通道、MACD、籌碼與策略...</div>`;
+  const isSameSymbol = state.currentStockData && state.currentStockData.symbol === symbol;
+  if (!silent && !isSameSymbol) {
+    if (stage) stage.classList.add("stage-loading");
+    renderInstantStockHeaderPreview(symbol);
+  }
   try {
     const url = `/api/stock?symbol=${encodeURIComponent(symbol)}&range=${state.currentRange}&interval=${state.currentInterval}&force=${force ? 1 : 0}`;
     const data = await apiGet(url);
     if (state.isCloudMode) {
       data.in_watchlist = getCloudWatchlistSymbols().includes(data.symbol);
     }
+    // Guard against stale async response if user clicked another stock faster
+    if (state.currentSymbol && data.symbol !== state.currentSymbol && symbol !== state.currentSymbol) {
+      return;
+    }
     state.currentStockData = data;
     state.currentSymbol = data.symbol;
     renderWatchlist();
-    renderStockDetail(data);
+    renderStockDetail(data, silent && isSameSymbol);
   } catch (err) {
-    hdr.innerHTML = `<div class="skeleton-box" style="color:#f43f5e">${escapeHtml(err.message)}</div>`;
+    if (!silent) hdr.innerHTML = `<div class="skeleton-box" style="color:#f43f5e">${escapeHtml(err.message)}</div>`;
   } finally {
     if (stage) stage.classList.remove("stage-loading");
   }
@@ -977,10 +1018,12 @@ function renderStockVerdictBanner(d) {
   `;
 }
 
-function renderStockDetail(d) {
+function renderStockDetail(d, keepExistingCharts = false) {
   renderStockHeader(d);
   renderStockVerdictBanner(d);
-  renderStockCharts(d);
+  if (!keepExistingCharts || !state.mainChart) {
+    renderStockCharts(d);
+  }
 
   // Metrics & Chips snapshot
   const ind = d.indicators;
@@ -1338,19 +1381,19 @@ function renderStockCharts(d) {
 
   mainChart.timeScale().fitContent();
   subChart.timeScale().fitContent();
-  setTimeout(() => {
-    try {
-      resizeCharts();
-      mainChart.timeScale().fitContent();
-      subChart.timeScale().fitContent();
-    } catch (_) {}
-  }, 60);
 
   state.mainChart = mainChart;
   state.candleSeries = candleSeries;
   state.subChart = subChart;
 
-  state.resizeObserver = new ResizeObserver(() => resizeCharts());
+  let lastObservedW = mainEl.clientWidth;
+  state.resizeObserver = new ResizeObserver(() => {
+    const w = mainEl.clientWidth;
+    if (w > 0 && Math.abs(w - lastObservedW) >= 4) {
+      lastObservedW = w;
+      resizeCharts();
+    }
+  });
   state.resizeObserver.observe(mainEl);
 }
 
@@ -1722,9 +1765,9 @@ async function tickLiveQuotes() {
   }
 }
 
-async function refreshAll(force = false) {
+async function refreshAll(force = false, silent = false) {
   const icon = document.getElementById("refreshIcon");
-  icon.classList.add("spinning");
+  if (!silent) icon.classList.add("spinning");
   try {
     const ov = await apiGet(`/api/overview?force=${force ? 1 : 0}`);
     state.overview = ov;
@@ -1733,20 +1776,20 @@ async function refreshAll(force = false) {
     renderChipsTab(ov);
 
     if (state.activeTab === "charts") {
-      await Promise.all([loadWatchlist(force), loadStockDetail(state.currentSymbol, force)]);
-    } else if (state.activeTab === "screener") {
+      await Promise.all([loadWatchlist(force), loadStockDetail(state.currentSymbol, force, silent)]);
+    } else if (state.activeTab === "screener" && !silent) {
       await loadScreener(force);
-    } else if (state.activeTab === "news") {
+    } else if (state.activeTab === "news" && !silent) {
       await loadNews(force);
     }
 
-    // Seed baseline prices for flash detection
+    // Seed baseline prices
     (ov.indices || []).forEach((it) => { state.lastPrices[it.symbol] = it.price; });
     if (ov.vix) state.lastPrices["^VIX"] = ov.vix.price;
 
     if (force) showToast("已即時同步最新台美股大盤、籌碼與指標資料！");
   } catch (err) {
-    showToast(`資料更新發生錯誤：${err.message}`, 3500);
+    if (!silent) showToast(`資料更新發生錯誤：${err.message}`, 3500);
   } finally {
     icon.classList.remove("spinning");
     state.countdown = state.refreshIntervalSec;
@@ -1783,9 +1826,9 @@ function startAutoRefreshLoop() {
         tickLiveQuotes();
       } else if (effInterval <= 10 && elapsedFull >= 90) {
         tickLiveQuotes();
-        refreshAll(false);
+        refreshAll(false, true);
       } else {
-        refreshAll(false);
+        refreshAll(false, true);
       }
     }
   }, 1000);
@@ -2004,7 +2047,7 @@ function bindEvents() {
     if (document.visibilityState === "visible" && (!state.isCloudMode || state.apiBase)) {
       tickLiveQuotes();
       if ((Date.now() - state.lastFullSyncAt) / 1000 > 90) {
-        refreshAll(false);
+        refreshAll(false, true);
       }
     }
   });
