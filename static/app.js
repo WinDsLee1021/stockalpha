@@ -234,6 +234,14 @@ function renderInstantStockHeaderPreview(symbol) {
 
 function scrollToStockHeader() {
   requestAnimationFrame(() => {
+    // Scroll ONLY the internal watchlist container (never use scrollIntoView, which yanks window scroll back up on mobile!)
+    const wlBox = document.getElementById("watchlistItems");
+    const activeWl = wlBox && wlBox.querySelector(".wl-card.active");
+    if (wlBox && activeWl) {
+      const targetWlTop = activeWl.offsetTop - wlBox.offsetTop - wlBox.clientHeight / 3;
+      wlBox.scrollTop = Math.max(0, targetWlTop);
+    }
+
     const hdr = document.getElementById("stockHeaderCard");
     if (!hdr) return;
     const shell = document.querySelector(".app-header-shell");
@@ -241,12 +249,6 @@ function scrollToStockHeader() {
     const offset = isSticky ? shell.getBoundingClientRect().height + 12 : 10;
     const targetTop = Math.max(0, window.scrollY + hdr.getBoundingClientRect().top - offset);
     window.scrollTo({ top: targetTop, behavior: "smooth" });
-
-    // Keep the active stock visible inside the watchlist sidebar too
-    const activeWl = document.querySelector("#watchlistItems .wl-card.active");
-    if (activeWl) {
-      try { activeWl.scrollIntoView({ block: "nearest" }); } catch (_) {}
-    }
   });
 }
 
