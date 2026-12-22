@@ -15,10 +15,64 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=7" />
+  <link rel="stylesheet" href="./styles.css?v=8" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
-<body>
+<body class="splash-active">
+  <!-- Luxury Fintech Launch Splash Animation -->
+  <div id="appSplash" class="app-splash" role="status" aria-label="StockAlpha 啟動中">
+    <div class="splash-ambient" aria-hidden="true"></div>
+    <svg class="splash-wave" viewBox="0 0 900 220" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="splashLineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0"/>
+          <stop offset="30%" stop-color="#38bdf8" stop-opacity="0.65"/>
+          <stop offset="68%" stop-color="#fbbf24" stop-opacity="0.85"/>
+          <stop offset="100%" stop-color="#fde047" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="splashAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.14"/>
+          <stop offset="100%" stop-color="#070b14" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path class="splash-wave-area" d="M0 165 L110 152 L190 160 L280 124 L355 138 L445 92 L525 106 L620 62 L715 76 L810 38 L900 48 L900 220 L0 220 Z" fill="url(#splashAreaGrad)"/>
+      <path class="splash-wave-stroke" d="M0 165 L110 152 L190 160 L280 124 L355 138 L445 92 L525 106 L620 62 L715 76 L810 38 L900 48" fill="none" stroke="url(#splashLineGrad)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+
+    <div class="splash-core">
+      <div class="splash-emblem-wrap">
+        <div class="splash-halo"></div>
+        <svg class="splash-orbit" viewBox="0 0 112 112" aria-hidden="true">
+          <defs>
+            <linearGradient id="orbitGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#fde047" stop-opacity="0.95"/>
+              <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.55"/>
+              <stop offset="100%" stop-color="#fde047" stop-opacity="0"/>
+            </linearGradient>
+          </defs>
+          <circle cx="56" cy="56" r="52" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="1.2"/>
+          <circle class="splash-orbit-arc" cx="56" cy="56" r="52" fill="none" stroke="url(#orbitGrad)" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <div class="splash-icon-badge">
+          <svg class="splash-dollar-svg" viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="#111827" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
+            <line class="dollar-stem" x1="12" y1="2.5" x2="12" y2="21.5"></line>
+            <path class="dollar-curve" d="M16.8 6.8C16.8 4.9 14.7 3.8 12 3.8C9.3 3.8 7.4 5 7.4 7C7.4 9.2 9.4 10.1 12.2 10.8C15.1 11.5 17 12.6 17 15C17 17.3 14.9 18.7 12 18.7C9 18.7 7 17.3 6.8 15.2"></path>
+          </svg>
+        </div>
+      </div>
+
+      <div class="splash-brand-title">StockAlpha</div>
+      <div class="splash-brand-sub">台美股多空分析與策略智囊</div>
+
+      <div class="splash-progress-wrap">
+        <div class="splash-progress-track">
+          <div class="splash-progress-bar" id="splashProgressBar"></div>
+        </div>
+        <div class="splash-status-text" id="splashStatusText">正在同步台美股即時行情...</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Sticky Top App Shell -->
   <div class="app-header-shell">
     <!-- Top Control Bar -->
@@ -478,6 +532,6 @@
   <!-- Toast notification -->
   <div id="toast" class="toast hidden"></div>
 
-  <script src="./app.js?v=7"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

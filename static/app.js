@@ -2096,13 +2096,50 @@ function bindEvents() {
   });
 }
 
+// Launch Splash Controller
+function initLaunchSplash(dataReadyPromise) {
+  const splash = document.getElementById("appSplash");
+  if (!splash) return;
+  const bar = document.getElementById("splashProgressBar");
+  const statusEl = document.getElementById("splashStatusText");
+  let dismissed = false;
+
+  const dismissSplash = () => {
+    if (dismissed) return;
+    dismissed = true;
+    if (bar) bar.style.width = "100%";
+    if (statusEl) statusEl.textContent = "即時行情已就緒";
+    setTimeout(() => {
+      splash.classList.add("splash-leave");
+      document.body.classList.remove("splash-active");
+      setTimeout(() => splash.classList.add("splash-gone"), 500);
+    }, 160);
+  };
+
+  // Allow tap/click anywhere to skip immediately
+  splash.addEventListener("click", dismissSplash, { once: true });
+
+  // Animate progress smoothly while data loads
+  requestAnimationFrame(() => {
+    if (bar) bar.style.width = "52%";
+  });
+  setTimeout(() => {
+    if (!dismissed && bar) bar.style.width = "82%";
+  }, 550);
+
+  const minDelay = new Promise((r) => setTimeout(r, 1250));
+  const maxTimeout = new Promise((r) => setTimeout(r, 2300));
+
+  Promise.race([Promise.all([minDelay, dataReadyPromise]), maxTimeout]).then(dismissSplash);
+}
+
 // Initialize
 document.addEventListener("DOMContentLoaded", () => {
   applyColorMode();
   bindEvents();
   startAutoRefreshLoop();
-  if (!state.isCloudMode || state.apiBase) {
-    refreshAll(false);
-    loadWatchlist(false);
-  }
+  const initialLoad = !state.isCloudMode || state.apiBase
+    ? Promise.allSettled([refreshAll(false), loadWatchlist(false)])
+    : Promise.resolve();
+  initLaunchSplash(initialLoad);
 });
