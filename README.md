@@ -1,6 +1,10 @@
 # StockAlpha｜台美股大盤多空分析與波段策略智囊
 
-零額外套件依賴（僅需 Python 3.10+ 內建標準庫），直接串接 **Yahoo Finance**、**台灣證券交易所 TWSE（三大法人、融資融券、個股籌碼 T86）**、**CNN Fear & Greed Index** 與 **Google News 即時財經新聞** 的本機互動式分析系統。
+- **🌐 線上 24H 即時版（GitHub Pages ＋ Cloudflare Workers）**：https://windslee1021.github.io/stockalpha/
+- **⚡ 雲端邊緣即時 API**：https://stockalpha-api.iamlee1021.workers.dev
+- **📜 完整修改與版本紀錄**：見 [CHANGELOG.md](./CHANGELOG.md)
+
+零額外套件依賴（本機版僅需 Python 3.10+ 內建標準庫；雲端版採 GitHub Pages ＋ Cloudflare Workers 免費方案），直接串接 **Yahoo Finance**、**台灣證券交易所 TWSE（盤中即時 MIS 五檔、盤後三大法人、融資融券、個股籌碼 T86）**、**CNN Fear & Greed Index** 與 **鉅亨網 Anue／Yahoo Finance 即時財經新聞** 的互動式分析系統。
 
 ## 核心功能一覽
 
