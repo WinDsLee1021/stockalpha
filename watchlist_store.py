@@ -174,7 +174,7 @@ def load_watchlist() -> List[Dict[str, str]]:
             return [dict(x) for x in DEFAULT_WATCHLIST]
         try:
             items = json.loads(WATCHLIST_FILE.read_text(encoding="utf-8"))
-            if isinstance(items, list) and items:
+            if isinstance(items, list):
                 return items
         except Exception:
             pass

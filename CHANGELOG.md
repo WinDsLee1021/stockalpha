@@ -7,6 +7,23 @@
 
 ---
 
+## [v1.8.0] — 2026-12-26（Swarm 內部全面健檢與 P0/P1/P2 全數修復）
+### 🛡️ 安全性與穩定性全面強化（P0 / P1）
+- **徹底消除 DOM XSS 與撇號美股點擊失效（P0）**：`escapeHtml()` 補齊單引號跳脫，全面移除 HTML／JS 中 14 處內聯 `onclick`，改採 `data-*` 屬性＋單一事件委派（修復 `McDonald's`、`Lowe's` 等含撇號個股加入自選報錯）；新增 `safeUrl()` 嚴格限制新聞連結僅允許 `https?://` 並加上 `rel="noopener noreferrer"`；`?api=` 僅自動套用受信任 `.workers.dev`／`localhost`，其餘來源改彈確認視窗。
+- **休市省電 60 秒節流修復（P0）**：抽出共用 `getEffectiveIntervalSec()` 與 `updateCountdownBadge()`，根治休市仍每 5 秒狂打 `/api/overview` 消耗額度與流量的問題；背景分頁（`document.hidden`）自動暫停輪詢。
+- **手機版主 K 線圖不再裁切 80px（P0）**：`renderStockCharts()` 與 `resizeCharts()` 動態同步容器實際寬與高，手機 `310px` 高度下完整呈現 K 棒、成交量與 X 軸日期。
+- **Cloudflare Worker 50 子請求上限防護（P0）**：限制 TWSE 最多回溯 2 個工作日、批次抓盤不重試 `query2`、美股請求略過 TWSE `T86`、單市場選股預先過濾標的、`/api/live_quotes` 限制 22 檔且 5 日回補僅限指數（最壞情境 `/api/overview` 39/50、`/api/live_quotes` 27/50）。
+- **補齊雲端 7 大反轉偵測器＋AI 分數完全對齊（P0 / P1）**：將 `MACD 頂/底背離`、`KD 高檔鈍化`、`月季線金死叉`、`錘子線`、`避雷針` 完整移植至 `worker.js`；大盤／自選／選股／個股統一採用 `1y` 基準，解決 Tab 3 與 Tab 2 同股分數落差（如 `TSLA` 兩端一致 `84.2`）。
+- **修正 `^VIX` 日漲跌幅被洗成 `0.00%`（P0）**：收盤後改以 `5d/1d` 取得真實前日收盤價計算日漲跌。
+- **新聞關鍵字精準過濾（P1）**：新增中英文別名擴展（`台積電`/`TSMC`/`2330`、`NVDA`/`輝達`）與關聯度過濾排序（實測關鍵字命中率達 100%）。
+- **配色同步、競態防護與邊界修正（P1 / P2）**：
+  - 「紅漲／綠漲」切換同步更新 `#stockReversalAndFactors`、`#screenerTbody`、`#newsSentimentBar` 及 KD／RSI 基準線。
+  - 首頁點擊個股不再重複請求 2 次；個股／選股／新聞／搜尋全面加上請求序號＋`AbortController` 防競態；`refreshAll()` 加上併發鎖。
+  - 修復刪除最後一檔自選股會復活 16 檔預設股的問題；支援上櫃 4 碼代號（如 `3293`）自動 `.TW → .TWO` 回退；未知台股主動 ETF（如 `00406A.TW`）優先顯示 TWSE 中文名稱；平盤 RSI 回 `50.0`、低於 `$1` 標的改 4 位小數；Worker CORS 白名單、`X-Content-Type-Options: nosniff`、`range`/`interval`/`topic` 參數白名單、本機 POST 64KB 上限與 500 錯誤訊息淨化。
+  - 桌機版 7 張指數卡單排對齊、手機版表格右側漸層滑動提示、前端資源升級至 `?v=9` 且 `static/` 與 `docs/` 100% 同步。
+
+---
+
 ## [v1.7.0] — 2026-12-22（`e49f797`）
 ### ✨ 新增：黑金流光入場啟動動畫
 - 設計配合 StockAlpha 黑曜深藍與金幣 `$` 主題的入場啟動動畫（`#appSplash`）：

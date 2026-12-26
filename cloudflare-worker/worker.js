@@ -6,11 +6,30 @@
  *            /api/watchlist/validate
  */
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://windslee1021.github.io",
+  "http://127.0.0.1:8765",
+  "http://localhost:8765",
+]);
+
+const ALLOWED_RANGES = new Set(["1mo", "3mo", "6mo", "1y", "2y", "5y"]);
+const ALLOWED_INTERVALS = new Set(["1d", "1wk"]);
+const ALLOWED_TOPICS = new Set(["all", "tw", "us", "stock"]);
+const SYMBOL_RE = /^[A-Z0-9.^=-]{1,20}$/;
+
+function buildCorsHeaders(request) {
+  const origin = request?.headers?.get("Origin") || "";
+  const headers = {
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "X-Content-Type-Options": "nosniff",
+    Vary: "Origin",
+  };
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
 
 const DEFAULT_HEADERS = {
   "User-Agent":
@@ -167,7 +186,7 @@ function normalizeSymbol(raw) {
 
 function inferMarket(sym) {
   if (KNOWN_SYMBOLS[sym]) return KNOWN_SYMBOLS[sym].market;
-  if (sym.endsWith(".TW") || sym.endsWith(".TWO") || sym === "^TWII") return "TW";
+  if (sym.endsWith(".TW") || sym.endsWith(".TWO") || sym === "^TWII" || sym === "^TWOII") return "TW";
   if (sym.startsWith("^") || sym.endsWith("=F") || sym.endsWith("=X") || sym.endsWith("-USD")) return "MACRO";
   return "US";
 }
@@ -264,22 +283,14 @@ async function fetchJson(url, headers = DEFAULT_HEADERS, cacheTtl = 30, timeoutM
   }
 }
 
-async function fetchText(url, headers = DEFAULT_HEADERS, cacheTtl = 120) {
-  const resp = await fetch(url, {
-    headers,
-    cf: cacheTtl > 0 ? { cacheTtl, cacheEverything: true } : { cacheTtl: 0 },
-  });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  return resp.text();
-}
-
-function jsonResp(payload, status = 200, maxAge = 0) {
+function jsonResp(payload, status = 200, maxAge = 0, corsHeaders = {}) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": maxAge > 0 ? `public, max-age=${maxAge}` : "no-store",
-      ...CORS_HEADERS,
+      "X-Content-Type-Options": "nosniff",
+      ...corsHeaders,
     },
   });
 }
@@ -288,14 +299,20 @@ function jsonResp(payload, status = 200, maxAge = 0) {
 // Data Fetchers
 // ---------------------------------------------------------------------------
 
-async function fetchYahooChart(symbol, rangeStr = "6mo", interval = "1d", force = false) {
+async function fetchYahooChart(symbol, rangeStr = "6mo", interval = "1d", force = false, allowFallbackHost = true) {
   const sym = normalizeSymbol(symbol);
+  if (!sym || !SYMBOL_RE.test(sym)) return null;
+  const safeRange = ALLOWED_RANGES.has(rangeStr) || rangeStr === "5d" ? rangeStr : "6mo";
+  const safeInterval = ALLOWED_INTERVALS.has(interval) ? interval : "1d";
   const enc = encodeURIComponent(sym);
-  const ttl = force ? 0 : rangeStr === "1mo" ? 30 : 45;
+  const ttl = force ? 0 : safeRange === "1mo" ? 30 : 45;
+  const hosts = allowFallbackHost
+    ? ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
+    : ["query1.finance.yahoo.com"];
   let data = null;
-  for (const host of ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]) {
+  for (const host of hosts) {
     try {
-      const url = `https://${host}/v8/finance/chart/${enc}?interval=${interval}&range=${rangeStr}&includePrePost=false`;
+      const url = `https://${host}/v8/finance/chart/${enc}?interval=${safeInterval}&range=${safeRange}&includePrePost=false`;
       data = await fetchJson(url, DEFAULT_HEADERS, ttl);
       break;
     } catch (_) {}
@@ -366,10 +383,10 @@ async function fetchYahooChart(symbol, rangeStr = "6mo", interval = "1d", force 
   };
 }
 
-async function fetchBatchCharts(symbols, rangeStr = "6mo", interval = "1d", force = false) {
+async function fetchBatchCharts(symbols, rangeStr = "1y", interval = "1d", force = false) {
   const uniq = [...new Set(symbols.map(normalizeSymbol).filter(Boolean))];
   const entries = await Promise.all(
-    uniq.map(async (s) => [s, await fetchYahooChart(s, rangeStr, interval, force).catch(() => null)])
+    uniq.map(async (s) => [s, await fetchYahooChart(s, rangeStr, interval, force, false).catch(() => null)])
   );
   const out = {};
   for (const [s, d] of entries) if (d) out[s] = d;
@@ -395,7 +412,7 @@ function parseMisLevels(psStr, vsStr) {
   return out;
 }
 
-async function fetchTwMisQuotes(symbols) {
+async function fetchTwMisQuotes(symbols, force = false) {
   const chToSym = {};
   for (const raw of symbols) {
     const sym = normalizeSymbol(raw);
@@ -412,7 +429,7 @@ async function fetchTwMisQuotes(symbols) {
     const data = await fetchJson(
       url,
       { ...DEFAULT_HEADERS, Referer: "https://mis.twse.com.tw/stock/index.jsp" },
-      4
+      force ? 0 : 4
     );
     for (const m of data.msgArray || []) {
       const code = String(m.c || "").trim();
@@ -430,6 +447,7 @@ async function fetchTwMisQuotes(symbols) {
       const twIsOpen = getMarketStatus().tw.open;
       results[sym] = {
         symbol: sym,
+        tw_name: String(m.n || "").trim(),
         price: roundTo(price, 2),
         prev_close: roundTo(prevClose, 2),
         change: roundTo(change, 2),
@@ -444,11 +462,12 @@ async function fetchTwMisQuotes(symbols) {
   return results;
 }
 
-async function fetchUsLiveQuote(symbol) {
+async function fetchUsLiveQuote(symbol, force = false, allow5dFallback = true) {
   const sym = normalizeSymbol(symbol);
+  if (!sym || !SYMBOL_RE.test(sym)) return null;
   try {
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1m&range=1d&includePrePost=true`;
-    const data = await fetchJson(url, DEFAULT_HEADERS, 4);
+    const data = await fetchJson(url, DEFAULT_HEADERS, force ? 0 : 4);
     const res = data?.chart?.result?.[0];
     if (!res) return null;
     const meta = res.meta || {};
@@ -470,7 +489,7 @@ async function fetchUsLiveQuote(symbol) {
     const inPost = nowSec >= (periods.post?.start || 0) && nowSec <= (periods.post?.end || 0);
 
     const regPrice = Number(meta.regularMarketPrice || lastClose || 0);
-    const prevClose = Number(meta.chartPreviousClose || meta.previousClose || regPrice);
+    let prevClose = Number(meta.chartPreviousClose || meta.previousClose || regPrice);
     let price = regPrice;
     let session = "收盤價";
     if (inPre && lastClose != null) {
@@ -484,6 +503,33 @@ async function fetchUsLiveQuote(symbol) {
       session = "美股盤中即時";
     }
     if (price <= 0) return null;
+
+    // Yahoo 1m/1d frequently returns prevClose === regularMarketPrice for index symbols (^VIX) after close.
+    // Restrict 5d/1d fallback to index symbols (with per-batch cap) so /api/live_quotes stays well below CF 50-subrequest limit.
+    if (allow5dFallback && !inPre && (sym === "^VIX" || (sym.startsWith("^") && Math.abs(price - prevClose) < 1e-6))) {
+      try {
+        const dUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1d&range=5d&includePrePost=false`;
+        const dData = await fetchJson(dUrl, DEFAULT_HEADERS, force ? 0 : 60);
+        const dRes = dData?.chart?.result?.[0];
+        const dTs = dRes?.timestamp || [];
+        const dCl = dRes?.indicators?.quote?.[0]?.close || [];
+        const byDay = [];
+        const dayIdx = new Map();
+        for (let j = 0; j < dTs.length && j < dCl.length; j++) {
+          if (dCl[j] == null) continue;
+          const estDate = new Date(dTs[j] * 1000 - 5 * 3600 * 1000).toISOString().slice(0, 10);
+          if (dayIdx.has(estDate)) byDay[dayIdx.get(estDate)] = Number(dCl[j]);
+          else {
+            dayIdx.set(estDate, byDay.length);
+            byDay.push(Number(dCl[j]));
+          }
+        }
+        if (byDay.length >= 2) {
+          prevClose = byDay[byDay.length - 2];
+        }
+      } catch (_) {}
+    }
+
     const change = price - prevClose;
     const changePct = prevClose ? (change / prevClose) * 100 : 0;
     const qtMs = (lastTs || meta.regularMarketTime || Math.floor(nowSec)) * 1000;
@@ -503,23 +549,29 @@ async function fetchUsLiveQuote(symbol) {
   }
 }
 
-async function fetchLiveQuotesBatch(symbols, activeSymbol = "") {
-  const uniq = [...new Set(symbols.map(normalizeSymbol).filter(Boolean))].slice(0, 26);
+async function fetchLiveQuotesBatch(symbols, activeSymbol = "", force = false) {
+  const uniq = [...new Set(symbols.map(normalizeSymbol).filter(Boolean))].slice(0, 22);
   const twSyms = uniq.filter((s) => symbolToMisCh(s) !== null);
   const otherSyms = uniq.filter((s) => symbolToMisCh(s) === null);
+  const fallbackEligible = new Set(
+    otherSyms
+      .filter((s) => s.startsWith("^"))
+      .sort((a, b) => (a === "^VIX" ? -1 : b === "^VIX" ? 1 : 0))
+      .slice(0, 4)
+  );
 
   const [twMap, otherEntries] = await Promise.all([
-    fetchTwMisQuotes(twSyms),
-    Promise.all(otherSyms.map(async (s) => [s, await fetchUsLiveQuote(s)])),
+    fetchTwMisQuotes(twSyms, force),
+    Promise.all(otherSyms.map(async (s) => [s, await fetchUsLiveQuote(s, force, fallbackEligible.has(s))])),
   ]);
 
   const combined = { ...twMap };
   for (const [s, q] of otherEntries) if (q) combined[s] = q;
 
-  // Fallback for any TW symbol that MIS missed
+  // Fallback for any TW symbol that MIS missed (no 5d extra fetch to keep worst-case subrequests <= 30)
   const missedTw = twSyms.filter((s) => !combined[s]).slice(0, 4);
   if (missedTw.length) {
-    const fb = await Promise.all(missedTw.map(async (s) => [s, await fetchUsLiveQuote(s)]));
+    const fb = await Promise.all(missedTw.map(async (s) => [s, await fetchUsLiveQuote(s, force, false)]));
     for (const [s, q] of fb) if (q) combined[s] = q;
   }
 
@@ -528,25 +580,26 @@ async function fetchLiveQuotesBatch(symbols, activeSymbol = "") {
   for (const [sym, q] of Object.entries(combined)) {
     if (sym === actNorm) compact[sym] = q;
     else {
-      const { orderbook, ...rest } = q;
+      const { orderbook, tw_name, ...rest } = q;
       compact[sym] = rest;
     }
   }
   return compact;
 }
 
-async function fetchSentiment() {
+async function fetchSentiment(force = false) {
   const cnnRes = {
     available: false, score: 50, rating: "neutral", rating_zh: "中性",
     previous_close: null, previous_1_week: null, previous_1_month: null, previous_1_year: null,
     indicators: [], history: [],
   };
   const cryptoRes = { available: false, score: 50, rating_zh: "中性" };
+  const ttl = force ? 0 : 180;
 
   await Promise.all([
     (async () => {
       try {
-        const raw = await fetchJson("https://production.dataviz.cnn.io/index/fearandgreed/graphdata", CNN_HEADERS, 180);
+        const raw = await fetchJson("https://production.dataviz.cnn.io/index/fearandgreed/graphdata", CNN_HEADERS, ttl);
         const fg = raw.fear_and_greed || {};
         const rEn = String(fg.rating || "neutral").toLowerCase();
         Object.assign(cnnRes, {
@@ -574,7 +627,7 @@ async function fetchSentiment() {
     })(),
     (async () => {
       try {
-        const craw = await fetchJson("https://api.alternative.me/fng/?limit=2", DEFAULT_HEADERS, 180);
+        const craw = await fetchJson("https://api.alternative.me/fng/?limit=2", DEFAULT_HEADERS, ttl);
         if (craw?.data?.[0]) {
           const d0 = craw.data[0];
           const cls = String(d0.value_classification || "Neutral").toLowerCase();
@@ -591,30 +644,33 @@ async function fetchSentiment() {
   return { cnn: cnnRes, crypto: cryptoRes };
 }
 
-async function twseFetchLatest(baseUrl) {
+async function twseFetchLatest(baseUrl, force = false) {
   try {
-    const d = await fetchJson(baseUrl, DEFAULT_HEADERS, 300);
+    const d = await fetchJson(baseUrl, DEFAULT_HEADERS, force ? 0 : 300);
     if (d?.stat === "OK" && (d.data?.length || d.tables?.length)) return d;
   } catch (_) {}
   const nowTw = Date.now() + 8 * 3600 * 1000;
   const sep = baseUrl.includes("?") ? "&" : "?";
-  for (let off = 1; off <= 5; off++) {
+  // At most 2 weekday fallbacks (3 attempts max) to stay safely below CF 50-subrequest limit
+  let tried = 0;
+  for (let off = 1; off <= 7 && tried < 2; off++) {
     const dt = new Date(nowTw - off * 86400 * 1000);
     if (dt.getUTCDay() === 0 || dt.getUTCDay() === 6) continue;
+    tried++;
     const ymd = `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, "0")}${String(dt.getUTCDate()).padStart(2, "0")}`;
     try {
-      const d = await fetchJson(`${baseUrl}${sep}date=${ymd}`, DEFAULT_HEADERS, 600);
+      const d = await fetchJson(`${baseUrl}${sep}date=${ymd}`, DEFAULT_HEADERS, force ? 0 : 600);
       if (d?.stat === "OK" && (d.data?.length || d.tables?.length)) return d;
     } catch (_) {}
   }
   return null;
 }
 
-async function fetchTwChips(includeFull = true) {
+async function fetchTwChips(includeFull = true, force = false) {
   const [bfiRaw, margnRaw, t86Raw] = await Promise.all([
-    includeFull ? twseFetchLatest("https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json") : Promise.resolve(null),
-    includeFull ? twseFetchLatest("https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?selectType=MS&response=json") : Promise.resolve(null),
-    twseFetchLatest("https://www.twse.com.tw/rwd/zh/fund/T86?selectType=ALLBUT0999&response=json"),
+    includeFull ? twseFetchLatest("https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json", force) : Promise.resolve(null),
+    includeFull ? twseFetchLatest("https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN?selectType=MS&response=json", force) : Promise.resolve(null),
+    twseFetchLatest("https://www.twse.com.tw/rwd/zh/fund/T86?selectType=ALLBUT0999&response=json", force),
   ]);
 
   const institutional = {
@@ -734,16 +790,6 @@ function classifySentiment(title) {
   return "neutral";
 }
 
-function formatRelTime(pubDate) {
-  const ts = Date.parse(pubDate);
-  if (!Number.isFinite(ts)) return { rel: "", ts: 0 };
-  const diffMin = Math.floor((Date.now() - ts) / 60000);
-  if (diffMin < 1) return { rel: "剛剛", ts };
-  if (diffMin < 60) return { rel: `${diffMin} 分鐘前`, ts };
-  if (diffMin < 1440) return { rel: `${Math.floor(diffMin / 60)} 小時前`, ts };
-  return { rel: `${Math.floor(diffMin / 1440)} 天前`, ts };
-}
-
 function formatRelTs(tsMs) {
   if (!Number.isFinite(tsMs) || tsMs <= 0) return "";
   const diffMin = Math.max(0, Math.floor((Date.now() - tsMs) / 60000));
@@ -757,9 +803,110 @@ function stripHtmlTags(s) {
   return decodeXmlEntities(String(s || "").replace(/<[^>]+>/g, "")).trim();
 }
 
-async function fetchCnyesList(category, limit = 15) {
+const NEWS_ALIAS_GROUPS = [
+  ["2330", "2330.tw", "台積電", "台積", "tsmc", "tsm"],
+  ["2317", "2317.tw", "鴻海", "foxconn", "hon hai"],
+  ["2454", "2454.tw", "聯發科", "mediatek"],
+  ["2382", "2382.tw", "廣達", "quanta"],
+  ["2308", "2308.tw", "台達電", "delta"],
+  ["3231", "3231.tw", "緯創", "wistron"],
+  ["2603", "2603.tw", "長榮", "evergreen"],
+  ["2881", "2881.tw", "富邦金", "富邦"],
+  ["2882", "2882.tw", "國泰金"],
+  ["2303", "2303.tw", "聯電", "umc"],
+  ["3711", "3711.tw", "日月光投控", "日月光", "ase"],
+  ["2357", "2357.tw", "華碩", "asus"],
+  ["2376", "2376.tw", "技嘉", "gigabyte"],
+  ["6669", "6669.tw", "緯穎", "wiwynn"],
+  ["3008", "3008.tw", "大立光", "largan"],
+  ["2412", "2412.tw", "中華電"],
+  ["1519", "1519.tw", "華城"],
+  ["0050", "0050.tw", "元大台灣50", "台灣50"],
+  ["nvda", "nvidia", "輝達", "英偉達"],
+  ["aapl", "apple", "蘋果", "iphone"],
+  ["msft", "microsoft", "微軟"],
+  ["tsla", "tesla", "特斯拉"],
+  ["avgo", "broadcom", "博通"],
+  ["amd", "超微"],
+  ["meta", "臉書", "facebook"],
+  ["googl", "goog", "google", "alphabet", "谷歌"],
+  ["amzn", "amazon", "亞馬遜"],
+  ["pltr", "palantir"],
+  ["nflx", "netflix", "網飛"],
+  ["asml", "艾司摩爾"],
+  ["mu", "micron", "美光"],
+  ["arm", "arm holdings"],
+  ["jpm", "jpmorgan", "摩根大通"],
+  ["lly", "eli lilly", "禮來"],
+];
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildNewsQueryProfile(rawQuery) {
+  const parts = String(rawQuery || "")
+    .split(/\s+OR\s+/i)
+    .map((s) => s.replace(/股價/g, "").trim())
+    .filter(Boolean);
+  const rawTokens = new Set();
+  for (const p of parts) {
+    rawTokens.add(p.toLowerCase());
+    for (const sub of p.split(/[\s,/()]+/).filter(Boolean)) {
+      if (sub.length >= 2) rawTokens.add(sub.toLowerCase());
+    }
+  }
+
+  const aliasTokens = new Set(rawTokens);
+  for (const group of NEWS_ALIAS_GROUPS) {
+    if (group.some((g) => rawTokens.has(g) || parts.some((p) => p.toLowerCase().includes(g) && g.length >= 2))) {
+      for (const g of group) aliasTokens.add(g);
+    }
+  }
+  for (const [sym, info] of Object.entries(KNOWN_SYMBOLS)) {
+    const base = sym.replace(/\.TWO?$/, "").toLowerCase();
+    const nameLow = info.name.toLowerCase();
+    if (rawTokens.has(sym.toLowerCase()) || rawTokens.has(base) || rawTokens.has(nameLow)) {
+      if (base.length >= 2) aliasTokens.add(base);
+      aliasTokens.add(nameLow);
+      for (const piece of nameLow.split(/[\s()]+/).filter((x) => x.length >= 2)) {
+        aliasTokens.add(piece);
+      }
+    }
+  }
+
+  const cleanTokens = [...aliasTokens].filter(
+    (t) => t && !/^(tw|two|etf|adr|inc|co|ltd|corp|holdings|group|index|spdr|invesco|ishares|vaneck)$/i.test(t)
+  );
+  const zhPref =
+    cleanTokens.find((t) => /[\u4e00-\u9fff]/.test(t) && !/\s/.test(t)) ||
+    cleanTokens.find((t) => /[\u4e00-\u9fff]/.test(t));
+  const enPref =
+    cleanTokens.find((t) => /^[a-z][a-z0-9.&-]{1,}$/i.test(t) && !/\.two?$/i.test(t)) ||
+    cleanTokens.find((t) => /^[a-z0-9.&-]{2,}$/i.test(t) && !/\.two?$/i.test(t));
+  const cnyesQ = zhPref || parts[0] || String(rawQuery || "").trim();
+  const yahooQ = enPref || parts[1] || parts[0] || String(rawQuery || "").trim();
+  return { tokens: cleanTokens, cnyesQ, yahooQ };
+}
+
+function scoreNewsRelevance(text, tokens) {
+  if (!text || !tokens.length) return 0;
+  const low = text.toLowerCase();
+  let hits = 0;
+  for (const tok of tokens) {
+    if (/^[a-z0-9]+$/i.test(tok) && tok.length <= 4) {
+      const re = new RegExp(`(?<![a-z0-9])${escapeRegExp(tok)}(?![a-z0-9])`, "i");
+      if (re.test(low)) hits++;
+    } else if (low.includes(tok)) {
+      hits++;
+    }
+  }
+  return hits;
+}
+
+async function fetchCnyesList(category, limit = 15, force = false) {
   const url = `https://api.cnyes.com/media/api/v1/newslist/category/${category}?limit=${limit}`;
-  const d = await fetchJson(url, DEFAULT_HEADERS, 120, 3000);
+  const d = await fetchJson(url, DEFAULT_HEADERS, force ? 0 : 120, 3000);
   const arr = d?.items?.data || [];
   return arr.map((x) => {
     const title = stripHtmlTags(x.title);
@@ -775,15 +922,17 @@ async function fetchCnyesList(category, limit = 15) {
   }).filter((x) => x.title);
 }
 
-async function fetchCnyesSearch(q, limit = 12) {
+async function fetchCnyesSearch(q, limit = 12, force = false) {
   const url = `https://api.cnyes.com/media/api/v1/search?q=${encodeURIComponent(q)}&limit=${limit}`;
-  const d = await fetchJson(url, DEFAULT_HEADERS, 120, 3000);
+  const d = await fetchJson(url, DEFAULT_HEADERS, force ? 0 : 120, 3000);
   const arr = d?.items?.data || [];
   return arr.map((x) => {
     const title = stripHtmlTags(x.title);
+    const summary = stripHtmlTags(x.summary || "");
     const ts = Number(x.publishAt || 0) * 1000;
     return {
       title,
+      _summary: summary,
       link: x.newsId ? `https://news.cnyes.com/news/id/${x.newsId}` : "https://news.cnyes.com/",
       source: "鉅亨網 Anue",
       published_rel: formatRelTs(ts),
@@ -793,9 +942,9 @@ async function fetchCnyesSearch(q, limit = 12) {
   }).filter((x) => x.title);
 }
 
-async function fetchYahooNews(q, limit = 8) {
+async function fetchYahooNews(q, limit = 8, force = false) {
   const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(q)}&quotesCount=0&newsCount=${limit}`;
-  const d = await fetchJson(url, DEFAULT_HEADERS, 120, 2800);
+  const d = await fetchJson(url, DEFAULT_HEADERS, force ? 0 : 120, 2800);
   return (d?.news || []).map((x) => {
     const title = String(x.title || "").trim();
     const ts = Number(x.providerPublishTime || 0) * 1000;
@@ -810,50 +959,79 @@ async function fetchYahooNews(q, limit = 8) {
   }).filter((x) => x.title);
 }
 
-async function fetchNews(topic = "all", query = "", limit = 18) {
+async function fetchNews(topic = "all", query = "", limit = 18, force = false) {
+  const rawTopic = String(topic || "all").toLowerCase();
+  const normTopic = ALLOWED_TOPICS.has(rawTopic) ? rawTopic : "all";
+  const cleanQuery = String(query || "").trim();
   let rawItems = [];
+  let profile = null;
   try {
-    if (query) {
-      const cleanQ = query.replace(/\s+OR\s+.*$/i, "").replace(/\s*股價$/, "").trim();
-      const parts = query.split(/\s+OR\s+/i).map((s) => s.replace(/股價/g, "").trim()).filter(Boolean);
-      const primaryQ = parts[0] || cleanQ;
-      const tickerQ = parts[1] || primaryQ;
+    if (cleanQuery) {
+      profile = buildNewsQueryProfile(cleanQuery);
+      const cnLimit = Math.min(30, Math.max(limit * 2, 24));
+      const yfLimit = Math.min(18, Math.max(limit, 12));
       const [cn, yf] = await Promise.all([
-        fetchCnyesSearch(primaryQ, limit).catch(() => []),
-        fetchYahooNews(tickerQ, 8).catch(() => []),
+        fetchCnyesSearch(profile.cnyesQ, cnLimit, force).catch(() => []),
+        fetchYahooNews(profile.yahooQ, yfLimit, force).catch(() => []),
       ]);
       rawItems = [...cn, ...yf];
-    } else if (topic === "tw") {
-      rawItems = await fetchCnyesList("tw_stock", limit).catch(() => []);
-    } else if (topic === "us") {
+    } else if (normTopic === "tw") {
+      rawItems = await fetchCnyesList("tw_stock", limit, force).catch(() => []);
+    } else if (normTopic === "us") {
       const [cn, yf] = await Promise.all([
-        fetchCnyesList("us_stock", limit).catch(() => []),
-        fetchYahooNews("S&P 500 Nasdaq", 6).catch(() => []),
+        fetchCnyesList("us_stock", limit, force).catch(() => []),
+        fetchYahooNews("S&P 500 Nasdaq", 6, force).catch(() => []),
       ]);
       rawItems = [...cn, ...yf];
     } else {
       const [twL, usL] = await Promise.all([
-        fetchCnyesList("tw_stock", 12).catch(() => []),
-        fetchCnyesList("us_stock", 12).catch(() => []),
+        fetchCnyesList("tw_stock", 12, force).catch(() => []),
+        fetchCnyesList("us_stock", 12, force).catch(() => []),
       ]);
       rawItems = [...twL, ...usL];
     }
   } catch (_) {}
 
   const seen = new Set();
-  const items = [];
-  for (const it of rawItems.sort((a, b) => b.published_ts - a.published_ts)) {
+  const deduped = [];
+  for (const it of rawItems) {
     if (!it.title || seen.has(it.title)) continue;
     seen.add(it.title);
-    items.push(it);
-    if (items.length >= limit) break;
+    deduped.push(it);
   }
 
+  let selected = deduped;
+  if (cleanQuery && profile && profile.tokens.length) {
+    const scored = deduped.map((it) => {
+      const titleHits = scoreNewsRelevance(it.title, profile.tokens);
+      const sumHits = scoreNewsRelevance(it._summary || "", profile.tokens);
+      const relScore = titleHits * 10 + (sumHits > 0 ? Math.min(6, sumHits * 3) : 0);
+      return { it, titleHits, relScore };
+    });
+    const titleMatched = scored
+      .filter((x) => x.titleHits > 0)
+      .sort((a, b) => b.it.published_ts - a.it.published_ts)
+      .map((x) => x.it);
+    const summaryMatched = scored
+      .filter((x) => x.titleHits === 0 && x.relScore > 0)
+      .sort((a, b) => b.it.published_ts - a.it.published_ts)
+      .map((x) => x.it);
+    const matched = [...titleMatched, ...summaryMatched];
+    if (matched.length > 0) {
+      selected = matched;
+    } else {
+      selected = deduped.sort((a, b) => b.published_ts - a.published_ts).slice(0, Math.min(6, limit));
+    }
+  } else {
+    selected = deduped.sort((a, b) => b.published_ts - a.published_ts);
+  }
+
+  const items = selected.slice(0, limit).map(({ _summary, ...clean }) => clean);
   const bull = items.filter((x) => x.sentiment === "bullish").length;
   const bear = items.filter((x) => x.sentiment === "bearish").length;
   return {
-    topic,
-    query: query || "",
+    topic: normTopic,
+    query: cleanQuery,
     summary: { total: items.length, bullish: bull, bearish: bear, neutral: items.length - bull - bear },
     items,
   };
@@ -991,11 +1169,11 @@ function rsiCalc(closes, p = 14) {
   }
   let ag = gains.slice(0, p).reduce((a, b) => a + b, 0) / p;
   let al = losses.slice(0, p).reduce((a, b) => a + b, 0) / p;
-  out[p] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  out[p] = ag === 0 && al === 0 ? 50 : al === 0 ? 100 : 100 - 100 / (1 + ag / al);
   for (let i = p; i < gains.length; i++) {
     ag = (ag * (p - 1) + gains[i]) / p;
     al = (al * (p - 1) + losses[i]) / p;
-    out[i + 1] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+    out[i + 1] = ag === 0 && al === 0 ? 50 : al === 0 ? 100 : 100 - 100 / (1 + ag / al);
   }
   return out;
 }
@@ -1076,42 +1254,123 @@ function detectReversals(candles, ma5, ma20, ma60, bb, macd, kd, rsi) {
 
   const i = n - 1;
   const c0 = candles[i], c1 = candles[i - 1];
+
+  // 1-2. MACD Cross (within last 2 bars)
   for (const lag of [0, 1]) {
     const idx = i - lag;
     if (idx >= 1 && macd.dif[idx] != null && macd.dea[idx] != null && macd.dif[idx - 1] != null && macd.dea[idx - 1] != null) {
       if (macd.dif[idx - 1] <= macd.dea[idx - 1] && macd.dif[idx] > macd.dea[idx]) {
-        signals.push({ type: "bullish", strength: macd.dif[idx] < 0 ? "strong" : "medium", name: "MACD 黃金交叉", detail: "DIF 向上突破 DEA，短中期動能由空翻多" });
+        signals.push({
+          type: "bullish",
+          strength: macd.dif[idx] < 0 ? "strong" : "medium",
+          name: "MACD 黃金交叉",
+          detail: "DIF 向上突破 DEA，短中期動能由空翻多" + (macd.dif[idx] < 0 ? "（零軸下方反轉更具潛力）" : "（多頭續強訊號）"),
+        });
         break;
       } else if (macd.dif[idx - 1] >= macd.dea[idx - 1] && macd.dif[idx] < macd.dea[idx]) {
-        signals.push({ type: "bearish", strength: macd.dif[idx] > 0 ? "strong" : "medium", name: "MACD 死亡交叉", detail: "DIF 跌破 DEA，上漲動能轉弱，須防波段拉回" });
+        signals.push({
+          type: "bearish",
+          strength: macd.dif[idx] > 0 ? "strong" : "medium",
+          name: "MACD 死亡交叉",
+          detail: "DIF 跌破 DEA，上漲動能轉弱，須防波段拉回",
+        });
         break;
       }
     }
   }
+
+  // 3-4. MACD Divergence (compare recent 10 bars vs prior 18 bars: n-28..n-10)
+  if (n >= 35) {
+    let allDifValid = true;
+    for (let j = n - 28; j < n; j++) {
+      if (macd.dif[j] == null) { allDifValid = false; break; }
+    }
+    if (allDifValid) {
+      let recLowI = n - 10;
+      for (let j = n - 9; j < n; j++) {
+        if (candles[j].low < candles[recLowI].low) recLowI = j;
+      }
+      let priLowI = n - 28;
+      for (let j = n - 27; j < n - 10; j++) {
+        if (candles[j].low < candles[priLowI].low) priLowI = j;
+      }
+      if (candles[recLowI].low < candles[priLowI].low * 0.995 && macd.dif[recLowI] > macd.dif[priLowI] * 0.85 && macd.dif[priLowI] < 0) {
+        signals.push({
+          type: "bullish",
+          strength: "strong",
+          name: "MACD 底背離反轉",
+          detail: "股價創新低但 MACD 動能未破前低，空方力竭，具強烈多頭反轉訊號",
+        });
+      }
+
+      let recHighI = n - 10;
+      for (let j = n - 9; j < n; j++) {
+        if (candles[j].high > candles[recHighI].high) recHighI = j;
+      }
+      let priHighI = n - 28;
+      for (let j = n - 27; j < n - 10; j++) {
+        if (candles[j].high > candles[priHighI].high) priHighI = j;
+      }
+      if (candles[recHighI].high > candles[priHighI].high * 1.005 && macd.dif[recHighI] < macd.dif[priHighI] * 0.90 && macd.dif[priHighI] > 0) {
+        signals.push({
+          type: "bearish",
+          strength: "strong",
+          name: "MACD 頂背離警戒",
+          detail: "股價創波段高但 MACD 動能走低，追價力道不足，慎防高檔反轉",
+        });
+      }
+    }
+  }
+
+  // 5-7. KD Reversal & High-Zone Passivation
   if (kd.k[i] != null && kd.d[i] != null && kd.k[i - 1] != null && kd.d[i - 1] != null) {
     if (kd.k[i - 1] <= kd.d[i - 1] && kd.k[i] > kd.d[i] && kd.k[i] < 35) {
       signals.push({ type: "bullish", strength: "strong", name: "KD 低檔黃金交叉", detail: `K(${kd.k[i].toFixed(1)}) 於超賣區上穿 D(${kd.d[i].toFixed(1)})，短線止跌反彈訊號浮現` });
     } else if (kd.k[i - 1] >= kd.d[i - 1] && kd.k[i] < kd.d[i] && kd.k[i] > 70) {
-      signals.push({ type: "bearish", strength: "strong", name: "KD 高檔死亡交叉", detail: `K(${kd.k[i].toFixed(1)}) 於超買區下穿 D(${kd.d[i].toFixed(1)})，短線過熱留意獲利了結` });
+      signals.push({ type: "bearish", strength: "strong", name: "KD 高檔死亡交叉", detail: `K(${kd.k[i].toFixed(1)}) 於超買區下穿 D(${kd.d[i].toFixed(1)})，短線過熱留意獲利了結賣壓` });
+    } else if (kd.k[i] > 80 && kd.d[i] > 80) {
+      signals.push({ type: "bullish", strength: "medium", name: "KD 高檔鈍化強勢", detail: `K(${kd.k[i].toFixed(1)})/D(${kd.d[i].toFixed(1)}) 維持 80 以上強勢軋空區，未破 5 日線前不預設立場` });
     }
   }
+
+  // 8-9. Bollinger Band Extremes & Squeeze
   const pb0 = bb.pct_b[i], bw0 = bb.bandwidth[i];
   if (pb0 != null) {
-    if (pb0 <= 0.05) signals.push({ type: "bullish", strength: "medium", name: "觸及布林下軌超賣", detail: `布林 %B = ${(pb0 * 100).toFixed(0)}%，留意均值回歸反彈` });
-    else if (pb0 >= 0.98) signals.push({ type: "bearish", strength: "medium", name: "突破布林上軌乖離", detail: `布林 %B = ${(pb0 * 100).toFixed(0)}%，正乖離偏大忌過度追高` });
+    if (pb0 <= 0.05) signals.push({ type: "bullish", strength: "medium", name: "觸及布林下軌超賣", detail: `布林 %B = ${(pb0 * 100).toFixed(0)}%，股價靠近 2 倍標準差下緣，留意均值回歸反彈` });
+    else if (pb0 >= 0.98) signals.push({ type: "bearish", strength: "medium", name: "突破布林上軌乖離", detail: `布林 %B = ${(pb0 * 100).toFixed(0)}%，短線正乖離偏大，忌過度追高，可沿上軌移動停利` });
   }
   const validBws = bb.bandwidth.slice(Math.max(0, n - 60), n).filter((x) => x != null);
   if (bw0 != null && validBws.length >= 20 && bw0 <= Math.min(...validBws) * 1.15 && bw0 < 12) {
-    signals.push({ type: "neutral", strength: "strong", name: "布林通道極致壓縮 (Squeeze)", detail: `布林帶寬收斂至 ${bw0.toFixed(1)}%，變盤在即` });
+    signals.push({ type: "neutral", strength: "strong", name: "布林通道極致壓縮 (Squeeze)", detail: `布林帶寬收斂至 ${bw0.toFixed(1)}%（近60日低檔），變盤在即，關注帶量突破方向` });
   }
+
+  // 10-11. MA20 / MA60 Cross
+  if (ma20[i] != null && ma60[i] != null && ma20[i - 1] != null && ma60[i - 1] != null) {
+    if (ma20[i - 1] <= ma60[i - 1] && ma20[i] > ma60[i]) {
+      signals.push({ type: "bullish", strength: "strong", name: "月線季線黃金交叉", detail: "MA20 向上穿越 MA60，波段結構正式轉強" });
+    } else if (ma20[i - 1] >= ma60[i - 1] && ma20[i] < ma60[i]) {
+      signals.push({ type: "bearish", strength: "strong", name: "月線季線死亡交叉", detail: "MA20 跌破 MA60，中線趨勢轉弱，反彈以減碼為主" });
+    }
+  }
+
+  // 12-13. Candlestick Patterns (Hammer / Shooting Star & Engulfing)
   const body = Math.abs(c0.close - c0.open), prevBody = Math.abs(c1.close - c1.open);
-  if (c1.close < c1.open && c0.close > c0.open && c0.close > c1.open && c0.open <= c1.close && body > prevBody * 1.1) {
-    signals.push({ type: "bullish", strength: "strong", name: "多頭吞噬型態", detail: "長紅 K 完整包覆前日黑 K，多方強勢反攻" });
-  } else if (c1.close > c1.open && c0.close < c0.open && c0.close < c1.open && c0.open >= c1.close && body > prevBody * 1.1) {
-    signals.push({ type: "bearish", strength: "strong", name: "空頭吞噬型態", detail: "長黑 K 完整吞噬前日紅 K，空方力道轉強" });
+  const upperShadow = c0.high - Math.max(c0.open, c0.close);
+  const lowerShadow = Math.min(c0.open, c0.close) - c0.low;
+  if (lowerShadow > body * 2.2 && upperShadow < body * 0.6 && pb0 != null && pb0 < 0.35) {
+    signals.push({ type: "bullish", strength: "medium", name: "低檔長下影線（錘子線）", detail: "盤中下殺獲買盤強力承接，具短線止跌反轉契機" });
+  } else if (upperShadow > body * 2.2 && lowerShadow < body * 0.6 && pb0 != null && pb0 > 0.72) {
+    signals.push({ type: "bearish", strength: "medium", name: "高檔長上影線（避雷針）", detail: "高檔遇獲利了結賣壓壓回，短線須留意轉折" });
   }
+  if (c1.close < c1.open && c0.close > c0.open && c0.close > c1.open && c0.open <= c1.close && body > prevBody * 1.1) {
+    signals.push({ type: "bullish", strength: "strong", name: "多頭吞噬型態", detail: "今日長紅 K 完整包覆昨日黑 K，多方強勢表態反攻" });
+  } else if (c1.close > c1.open && c0.close < c0.open && c0.close < c1.open && c0.open >= c1.close && body > prevBody * 1.1) {
+    signals.push({ type: "bearish", strength: "strong", name: "空頭吞噬型態", detail: "今日長黑 K 完整吞噬昨日紅 K，空方反撲力道轉強" });
+  }
+
+  // RSI Extreme
   if (rsi[i] != null) {
-    if (rsi[i] <= 28) signals.push({ type: "bullish", strength: "medium", name: `RSI 極度超賣 (${rsi[i].toFixed(1)})`, detail: "14日 RSI 跌入超賣區，短線醞釀反彈" });
+    if (rsi[i] <= 28) signals.push({ type: "bullish", strength: "medium", name: `RSI 極度超賣 (${rsi[i].toFixed(1)})`, detail: "14日 RSI 跌入超賣區，短線醞釀技術性反彈" });
     else if (rsi[i] >= 76) signals.push({ type: "bearish", strength: "medium", name: `RSI 過熱超買 (${rsi[i].toFixed(1)})`, detail: "14日 RSI 進入超買警戒區，勿盲目追高" });
   }
   return { signals, markers };
@@ -1141,7 +1400,7 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
   const k0 = kd.k[i], d0 = kd.d[i], r0 = rsi[i];
   const atr0 = atr[i] || price * 0.025;
   const atrPct = price > 0 ? (atr0 / price) * 100 : 2;
-  const dec = price < 500 ? 2 : 1;
+  const dec = price < 1 ? 4 : price < 500 ? 2 : 1;
 
   const vw = vols.slice(Math.max(0, n - 21), Math.max(0, n - 1)).filter((v) => v > 0);
   const avgVol = vw.length ? vw.reduce((a, b) => a + b, 0) / vw.length : vols[i] || 1;
@@ -1208,6 +1467,7 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
   else if (obvTrend === "down") vcScore -= 12;
   if (chart.change_pct > 0 && volRatio >= 1.25) vcScore += 14;
   else if (chart.change_pct < 0 && volRatio >= 1.35) vcScore -= 14;
+  else if (chart.change_pct < 0 && volRatio < 0.85) vcScore += 4;
   if (twChip) {
     if (twChip.total_lots > 1000) vcScore += 16;
     else if (twChip.total_lots > 200) vcScore += 8;
@@ -1248,6 +1508,70 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
   const swingRr = roundTo((swingTp - price) / Math.max(price - swingStop, 1e-6), 2);
   const longDef = roundTo(Math.max(price * 0.72, Math.min(m120 || support2, support2) * 0.95), dec);
 
+  let shortAction, shortBias, shortNote;
+  if ((k0 != null && k0 > 78) || (bbPb != null && bbPb > 0.95)) {
+    shortAction = "勿追高・分批獲利";
+    shortBias = "caution";
+    shortNote = `短線指標偏熱（RSI ${(r0 ?? 50).toFixed(0)} / 布林%B ${((bbPb ?? 0.5) * 100).toFixed(0)}%），建議等拉回 5 日線 (${roundTo(m5, dec) ?? "-"}) 附近再承接，持有者可設 ${shortStop} 移動停利。`;
+  } else if (reversals.some((s) => s.type === "bullish") && aiScore >= 52) {
+    if (shortRr >= 1.0) {
+      shortAction = "順勢偏多操作";
+      shortBias = "bullish";
+      shortNote = `出現多頭反轉訊號，建議於 ${shortEntryLo}–${shortEntryHi} 區間分批進場，短線目標看 ${shortTp}，嚴守停損 ${shortStop}（風報比 1:${shortRr}）。`;
+    } else {
+      shortAction = "反轉偏多・待拉回再接";
+      shortBias = "caution";
+      shortNote = `出現多頭反轉訊號，但目前短線風報比 1:${shortRr} 偏低，建議等拉回 ${shortEntryLo} 附近再分批承接，目標 ${shortTp}、停損守 ${shortStop}。`;
+    }
+  } else if (aiScore < 42) {
+    shortAction = "空手觀望 / 反彈減碼";
+    shortBias = "bearish";
+    shortNote = `短線均線與動能偏空，避免逆勢接刀；若反彈至壓力 ${roundTo(resist1, dec)} 附近無量突破宜逢高減碼。`;
+  } else {
+    shortAction = "區間低買高賣";
+    shortBias = "neutral";
+    shortNote = `短線整理格局，可沿支撐 ${roundTo(support1, dec)} 低接、壓力 ${roundTo(resist1, dec)} 減碼，跌破 ${shortStop} 即刻停損。`;
+  }
+
+  let swingAction, swingBias, swingNote;
+  if (trendScore >= 65 && momScore >= 58) {
+    swingAction = "沿月線波段續抱 / 拉回加碼";
+    swingBias = "bullish";
+    const m20R = roundTo(m20 || price, dec);
+    const swLo = Math.min(swingEntryLo, m20R);
+    const swHi = Math.max(swingEntryLo, m20R);
+    swingNote = `中線多頭排列完整（月線 ${roundTo(m20, dec) ?? "-"} / 季線 ${roundTo(m60, dec) ?? "-"}），建議拉回月線附近 (${swLo}–${swHi}) 分 2–3 批佈局，波段目標 ${swingTp}，跌破季線/防守點 ${swingStop} 退場。`;
+  } else if (trendScore <= 38) {
+    swingAction = "保守減碼・靜待打底";
+    swingBias = "bearish";
+    swingNote = `股價位於月季線之下且 MACD 偏弱，建議降低波段持股，待重新站穩月線 (${roundTo(m20, dec) ?? "-"}) 且 MACD 翻多再行進場。`;
+  } else {
+    swingAction = "箱型震盪・等待帶量突破";
+    swingBias = "neutral";
+    swingNote = `波段處於整理轉換期，重點觀察上方壓力 ${roundTo(resist1, dec)} 帶量突破或回測季線 (${roundTo(m60, dec) ?? "-"}) 支撐表現，建議先以 30%–50% 試單。`;
+  }
+
+  const distM60 = m60 ? (price / m60 - 1) * 100 : 0;
+  const dist52h = chart.fifty_two_week_high ? (price / chart.fifty_two_week_high - 1) * 100 : 0;
+  let longAction, longBias, longNote;
+  if (m60 && price > m60 && distM60 > 18) {
+    longAction = "定期定額續抱・勿單筆重壓";
+    longBias = "caution";
+    longNote = `長線趨勢強勁但距季線正乖離達 +${distM60.toFixed(1)}%，建議維持核心底倉並以定期定額參與，大筆加碼待回測季線 (${roundTo(m60, dec)})。`;
+  } else if (m60 && price > m60) {
+    longAction = "長多格局・逢回分批配置";
+    longBias = "bullish";
+    longNote = `站穩季線之上且乖離健康（${distM60 >= 0 ? "+" : ""}${distM60.toFixed(1)}%），距 52 週高點 ${dist52h.toFixed(1)}%，適合長線投資人分批配置核心部位，長線防守參考 ${longDef}。`;
+  } else if (dist52h <= -20 && r0 != null && r0 < 45) {
+    longAction = "左側價值分批定投區";
+    longBias = "neutral";
+    longNote = `已自 52 週高點回檔 ${Math.abs(dist52h).toFixed(1)}%，評價與乖離逐步修正，長線可採金字塔小額定投攤平，切忌融資槓桿。`;
+  } else {
+    longAction = "耐心觀察・等待季線翻揚";
+    longBias = "bearish";
+    longNote = `目前位於季線下方（乖離 ${distM60 >= 0 ? "+" : ""}${distM60.toFixed(1)}%），長線配置不急於一次到位，以月度定期定額或等季線走平翻揚再加碼為宜。`;
+  }
+
   const bullReasons = [], bearReasons = [];
   if (m20 && price > m20) bullReasons.push(`站穩月線 MA20 (${roundTo(m20, dec)}) 之上`);
   else if (m20) bearReasons.push(`位於月線 MA20 (${roundTo(m20, dec)}) 下方`);
@@ -1261,6 +1585,15 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
     if (k0 > d0 && k0 < 78) bullReasons.push(`KD 偏多向上（K${k0.toFixed(0)} > D${d0.toFixed(0)}）`);
     else if (k0 >= 80) bearReasons.push(`KD 進入高檔過熱區（K${k0.toFixed(0)}）`);
     else if (k0 < d0) bearReasons.push(`KD 向下走弱（K${k0.toFixed(0)} < D${d0.toFixed(0)}）`);
+  }
+  if (r0 != null) {
+    if (r0 <= 32) bullReasons.push(`RSI (${r0.toFixed(0)}) 超賣區醞釀反彈`);
+    else if (r0 >= 74) bearReasons.push(`RSI (${r0.toFixed(0)}) 偏熱忌追高`);
+  }
+  if (bbPb != null) {
+    if (bbPb >= 0.5 && bbPb <= 0.88) bullReasons.push(`沿布林中上軌健康走強（%B ${(bbPb * 100).toFixed(0)}%）`);
+    else if (bbPb > 0.95) bearReasons.push(`觸及布林上軌乖離偏大（%B ${(bbPb * 100).toFixed(0)}%）`);
+    else if (bbPb < 0.12) bullReasons.push("貼近布林下軌具均值回歸機會");
   }
   if (twChip) {
     if (twChip.total_lots > 300) bullReasons.push(`三大法人買超 +${Math.round(twChip.total_lots).toLocaleString()} 張`);
@@ -1322,38 +1655,39 @@ function analyzeSymbol(chart, twChip = null, includeSeries = false) {
     strategies: {
       short: {
         horizon: "短線 (1–5日)",
-        action: (k0 > 78 || bbPb > 0.95) ? "勿追高・分批獲利" : aiScore >= 55 ? "順勢偏多操作" : aiScore < 42 ? "空手觀望 / 反彈減碼" : "區間低買高賣",
-        bias: aiScore >= 55 ? "bullish" : aiScore < 42 ? "bearish" : "neutral",
+        action: shortAction,
+        bias: shortBias,
         entry_zone: `${shortEntryLo} ~ ${shortEntryHi}`,
         target: shortTp, stop_loss: shortStop, rr: `1 : ${shortRr}`,
-        note: `短線依據 5日線 (${roundTo(m5, dec) ?? "-"})、KD (${roundTo(k0, 0) ?? "-"}) 與 ATR 波動演算，目標 ${shortTp}、嚴守停損 ${shortStop}。`,
+        note: shortNote,
       },
       swing: {
         horizon: "波段 (2–8週)",
-        action: trendScore >= 65 && momScore >= 58 ? "沿月線波段續抱 / 拉回加碼" : trendScore <= 38 ? "保守減碼・靜待打底" : "箱型震盪・等待突破",
-        bias: trendScore >= 65 ? "bullish" : trendScore <= 38 ? "bearish" : "neutral",
+        action: swingAction,
+        bias: swingBias,
         entry_zone: `${swingEntryLo} ~ ${swingEntryHi}`,
         target: swingTp, stop_loss: swingStop, rr: `1 : ${swingRr}`,
-        note: `月線 ${roundTo(m20, dec) ?? "-"}／季線 ${roundTo(m60, dec) ?? "-"} 為波段強弱分界，建議分批操作，跌破 ${swingStop} 退場。`,
+        note: swingNote,
       },
       long: {
         horizon: "長線 (3–12月)",
-        action: m60 && price > m60 ? "長多格局・逢回分批配置" : "耐心觀察・定期定額攤平",
-        bias: m60 && price > m60 ? "bullish" : "neutral",
+        action: longAction,
+        bias: longBias,
         entry_zone: `季線 ${roundTo(m60, dec) ?? "-"} 附近分批`,
         target: roundTo(Math.max(chart.fifty_two_week_high, price * 1.18), dec),
         stop_loss: longDef, rr: "核心配置",
-        note: `長線以季線／半年線趨勢為準，建議紀律分批配置核心部位，長線防守參考 ${longDef}。`,
+        note: longNote,
       },
     },
     sparkline: closes.slice(-24).map((c) => roundTo(c, dec)),
   };
 
   if (includeSeries) {
+    const sDec = Math.max(3, dec);
     out.series = candles.map((b, idx) => ({
       ...b,
-      ma5: roundTo(ma5[idx], 3), ma20: roundTo(ma20[idx], 3), ma60: roundTo(ma60[idx], 3),
-      bb_upper: roundTo(bb.upper[idx], 3), bb_middle: roundTo(bb.middle[idx], 3), bb_lower: roundTo(bb.lower[idx], 3),
+      ma5: roundTo(ma5[idx], sDec), ma20: roundTo(ma20[idx], sDec), ma60: roundTo(ma60[idx], sDec),
+      bb_upper: roundTo(bb.upper[idx], sDec), bb_middle: roundTo(bb.middle[idx], sDec), bb_lower: roundTo(bb.lower[idx], sDec),
       dif: roundTo(macd.dif[idx], 4), dea: roundTo(macd.dea[idx], 4), hist: roundTo(macd.hist[idx], 4),
       k: roundTo(kd.k[idx], 2), d: roundTo(kd.d[idx], 2), rsi: roundTo(rsi[idx], 2),
     }));
@@ -1469,9 +1803,11 @@ function buildVerdict(indicesMap, vix, sentiment, chips, flows) {
 
 export default {
   async fetch(request) {
+    const corsHeaders = buildCorsHeaders(request);
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
+    const respond = (payload, status = 200, maxAge = 0) => jsonResp(payload, status, maxAge, corsHeaders);
     const url = new URL(request.url);
     const path = url.pathname;
     const qget = (k, def = "") => url.searchParams.get(k) || def;
@@ -1479,14 +1815,14 @@ export default {
 
     try {
       if (path === "/" || path === "/api/health") {
-        return jsonResp({ ok: true, service: "StockAlpha Edge API", market_status: getMarketStatus() });
+        return respond({ ok: true, service: "StockAlpha Edge API", market_status: getMarketStatus() });
       }
 
       if (path === "/api/overview") {
         const [sentiment, chips, allCharts] = await Promise.all([
-          fetchSentiment(),
-          fetchTwChips(true),
-          fetchBatchCharts([...INDEX_SYMBOLS, ...MACRO_SYMBOLS, ...SECTOR_SYMBOLS], "6mo", "1d", force),
+          fetchSentiment(force),
+          fetchTwChips(true, force),
+          fetchBatchCharts([...INDEX_SYMBOLS, ...MACRO_SYMBOLS, ...SECTOR_SYMBOLS], "1y", "1d", force),
         ]);
         const indicesMap = {}, indicesList = [];
         for (const s of INDEX_SYMBOLS) {
@@ -1515,19 +1851,21 @@ export default {
             });
           }
         }
+        radar.sort((a, b) => (a.strength === "strong" ? 0 : 1) - (b.strength === "strong" ? 0 : 1) || Math.abs(b.change_pct) - Math.abs(a.change_pct));
         const { stock_map, ...chipsPublic } = chips;
-        return jsonResp({
+        return respond({
           market_status: getMarketStatus(),
-          verdict, indices: indicesList, vix, macro, sentiment, chips: chipsPublic, fund_flows: fundFlows, reversals_radar: radar,
+          verdict, indices: indicesList, vix, macro, sentiment, chips: chipsPublic, fund_flows: fundFlows, reversals_radar: radar.slice(0, 18),
         }, 200, force ? 0 : 20);
       }
 
       if (path === "/api/watchlist") {
         const rawSyms = qget("symbols", "");
         const syms = rawSyms ? rawSyms.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 24) : DEFAULT_WATCHLIST_SYMS;
+        const hasTwSym = syms.some((s) => normalizeSymbol(s).endsWith(".TW"));
         const [charts, chips] = await Promise.all([
-          fetchBatchCharts(syms, "6mo", "1d", force),
-          fetchTwChips(false),
+          fetchBatchCharts(syms, "1y", "1d", force),
+          hasTwSym ? fetchTwChips(false, force) : Promise.resolve({ stock_map: {} }),
         ]);
         const items = syms.map((s) => {
           const norm = normalizeSymbol(s);
@@ -1536,40 +1874,65 @@ export default {
             const meta = getSymbolMeta(norm);
             return { ...meta, error: true };
           }
-          return analyzeSymbol(ch, chips.stock_map[norm] || null, false);
+          const twChip = chips.stock_map[norm] || null;
+          if (!KNOWN_SYMBOLS[norm] && twChip?.name) ch.name = twChip.name;
+          return analyzeSymbol(ch, twChip, false);
         });
-        return jsonResp({ items, count: items.length, market_status: getMarketStatus() }, 200, force ? 0 : 15);
+        return respond({ items, count: items.length, market_status: getMarketStatus() }, 200, force ? 0 : 15);
       }
 
       if (path === "/api/watchlist/validate" && request.method === "POST") {
         const body = await request.json().catch(() => ({}));
         const rawSym = String(body.symbol || "").trim();
         let sym = normalizeSymbol(rawSym);
-        if (!sym) return jsonResp({ error: "請輸入有效的股票代號" }, 400);
+        if (!sym || !SYMBOL_RE.test(sym)) return respond({ error: "請輸入有效的股票代號" }, 400);
         let ch = await fetchYahooChart(sym, "1mo", "1d", false);
         if (!ch && sym.endsWith(".TW")) {
           const alt = `${sym.slice(0, -3)}.TWO`;
           ch = await fetchYahooChart(alt, "1mo", "1d", false);
           if (ch) sym = alt;
         }
-        if (!ch) return jsonResp({ error: `找不到標的「${rawSym}」` }, 404);
-        return jsonResp({ ok: true, symbol: sym, name: body.name || ch.name, market: ch.market, sector: ch.sector });
+        if (!ch) return respond({ error: `找不到標的「${rawSym}」` }, 404);
+        return respond({ ok: true, symbol: sym, name: body.name || ch.name, market: ch.market, sector: ch.sector });
       }
 
       if (path === "/api/stock") {
-        const sym = normalizeSymbol(qget("symbol", "2330.TW"));
-        const rng = qget("range", "6mo");
-        const itv = qget("interval", "1d");
+        const hasSymParam = url.searchParams.has("symbol");
+        const rawSym = hasSymParam ? (url.searchParams.get("symbol") || "").trim() : "2330.TW";
+        let sym = normalizeSymbol(rawSym);
+        if (!sym || !SYMBOL_RE.test(sym)) return respond({ error: "請提供有效的股票代號" }, 400);
+
+        const rawRng = qget("range", "6mo");
+        const rawItv = qget("interval", "1d");
+        const rng = ALLOWED_RANGES.has(rawRng) ? rawRng : "6mo";
+        const itv = ALLOWED_INTERVALS.has(rawItv) ? rawItv : "1d";
         const fetchRng = itv === "1d" && ["1mo", "3mo", "6mo"].includes(rng) ? "1y" : itv === "1wk" ? "5y" : rng;
         const metaHint = getSymbolMeta(sym);
         const newsQueryHint = `${metaHint.name} OR ${sym.replace(/\.TWO?$/, "")}`;
-        const [ch, chips, liveMap, stockNews] = await Promise.all([
+        const needTwChips = sym.endsWith(".TW");
+
+        let [ch, chips, liveMap, stockNews] = await Promise.all([
           fetchYahooChart(sym, fetchRng, itv, force),
-          fetchTwChips(false),
-          fetchLiveQuotesBatch([sym], sym),
-          fetchNews("stock", newsQueryHint, 8).catch(() => ({ summary: { total: 0, bullish: 0, bearish: 0, neutral: 0 }, items: [] })),
+          needTwChips ? fetchTwChips(false, force) : Promise.resolve({ stock_map: {} }),
+          fetchLiveQuotesBatch([sym], sym, force),
+          fetchNews("stock", newsQueryHint, 8, force).catch(() => ({ summary: { total: 0, bullish: 0, bearish: 0, neutral: 0 }, items: [] })),
         ]);
-        if (!ch) return jsonResp({ error: `無法取得 ${sym} 的報價資料` }, 404);
+
+        // OTC .TWO fallback for 4-6 digit TW symbols
+        if (!ch && sym.endsWith(".TW")) {
+          const alt = `${sym.slice(0, -3)}.TWO`;
+          const [altCh, altLive] = await Promise.all([
+            fetchYahooChart(alt, fetchRng, itv, force),
+            fetchLiveQuotesBatch([alt], alt, force),
+          ]);
+          if (altCh) {
+            sym = alt;
+            ch = altCh;
+            liveMap = altLive;
+          }
+        }
+        if (!ch) return respond({ error: `無法取得 ${sym} 的報價資料` }, 404);
+
         const liveQ = liveMap[sym];
         if (liveQ?.price > 0) {
           ch.price = liveQ.price;
@@ -1579,7 +1942,12 @@ export default {
             ch.change_pct = liveQ.change_pct;
           }
         }
-        const an = analyzeSymbol(ch, chips.stock_map[sym] || null, true);
+        const twChip = chips.stock_map[sym] || null;
+        if (!KNOWN_SYMBOLS[sym]) {
+          if (twChip?.name) ch.name = twChip.name;
+          else if (liveQ?.tw_name) ch.name = liveQ.tw_name;
+        }
+        const an = analyzeSymbol(ch, twChip, true);
         if (liveQ) an.live = { source: liveQ.source, session: liveQ.session, quote_time: liveQ.quote_time, extended: !!liveQ.extended, orderbook: liveQ.orderbook || null };
         const lim = { "1mo": 25, "3mo": 68, "6mo": 135, "1y": 260, "2y": 520 }[rng];
         if (itv === "1d" && lim && an.series.length > lim) {
@@ -1590,30 +1958,42 @@ export default {
         an.news = stockNews;
         an.range = rng;
         an.interval = itv;
-        return jsonResp(an, 200, force ? 0 : 10);
+        return respond(an, 200, force ? 0 : 10);
       }
 
       if (path === "/api/live_quotes") {
         const raw = qget("symbols", "");
         const active = qget("active", "");
         const syms = raw ? raw.split(",").map((x) => x.trim()).filter(Boolean) : [...INDEX_SYMBOLS, "^VIX"];
-        const quotes = await fetchLiveQuotesBatch(syms, active);
-        return jsonResp({ quotes, market_status: getMarketStatus() }, 200, 3);
+        const quotes = await fetchLiveQuotesBatch(syms, active, force);
+        for (const q of Object.values(quotes)) {
+          if (q && "tw_name" in q) delete q.tw_name;
+        }
+        return respond({ quotes, market_status: getMarketStatus() }, 200, force ? 0 : 3);
       }
 
       if (path === "/api/screener") {
         const mkt = qget("market", "all").toUpperCase();
         const preset = qget("preset", "all");
-        const extra = qget("symbols", "").split(",").map((x) => x.trim()).filter(Boolean);
-        const universe = [...new Set([...extra, ...SCREENER_UNIVERSE])].slice(0, 28);
+        const extra = qget("symbols", "").split(",").map((x) => normalizeSymbol(x)).filter(Boolean);
+        let universe = [...new Set([...extra, ...SCREENER_UNIVERSE])];
+        if (mkt === "TW" || mkt === "US") {
+          universe = universe.filter((s) => inferMarket(s) === mkt);
+        }
+        universe = universe.slice(0, 28);
+        const needTwChips = mkt !== "US" && universe.some((s) => s.endsWith(".TW"));
         const [charts, chips] = await Promise.all([
-          fetchBatchCharts(universe, "6mo", "1d", force),
-          fetchTwChips(false),
+          fetchBatchCharts(universe, "1y", "1d", force),
+          needTwChips ? fetchTwChips(false, force) : Promise.resolve({ stock_map: {} }),
         ]);
         let list = universe
           .map((s) => {
             const norm = normalizeSymbol(s);
-            return charts[norm] ? analyzeSymbol(charts[norm], chips.stock_map[norm] || null, false) : null;
+            const ch = charts[norm];
+            if (!ch) return null;
+            const twChip = chips.stock_map[norm] || null;
+            if (!KNOWN_SYMBOLS[norm] && twChip?.name) ch.name = twChip.name;
+            return analyzeSymbol(ch, twChip, false);
           })
           .filter(Boolean);
         if (mkt === "TW" || mkt === "US") list = list.filter((x) => x.market === mkt);
@@ -1637,7 +2017,9 @@ export default {
         } else if (preset === "squeeze") {
           filtered = list.filter((x) => (x.indicators.bb_bandwidth ?? 99) < 14.5).sort((a, b) => (a.indicators.bb_bandwidth ?? 99) - (b.indicators.bb_bandwidth ?? 99));
         } else if (preset === "chips") {
-          filtered = list.filter((x) => (x.chips?.total_lots ?? 0) > 100 || (x.market === "US" && x.indicators.obv_trend === "up")).sort((a, b) => b.ai.factors.volume_chips - a.ai.factors.volume_chips);
+          filtered = list
+            .filter((x) => (x.chips?.total_lots ?? 0) > 100 || (x.market === "US" && x.indicators.obv_trend === "up" && (x.indicators.vol_ratio ?? 0) >= 1.1))
+            .sort((a, b) => b.ai.factors.volume_chips - a.ai.factors.volume_chips);
         } else if (preset === "bear_alert") {
           filtered = list
             .filter((x) => {
@@ -1648,21 +2030,22 @@ export default {
         } else {
           filtered = [...list].sort((a, b) => b.ai.score - a.ai.score);
         }
-        return jsonResp({ market: mkt === "ALL" ? "all" : mkt, preset, total_scanned: list.length, items: filtered.slice(0, 25) }, 200, force ? 0 : 30);
+        return respond({ market: mkt === "ALL" ? "all" : mkt, preset, total_scanned: list.length, items: filtered.slice(0, 25) }, 200, force ? 0 : 30);
       }
 
       if (path === "/api/news") {
-        const res = await fetchNews(qget("topic", "all"), qget("q", ""), 20);
-        return jsonResp(res, 200, force ? 0 : 60);
+        const res = await fetchNews(qget("topic", "all"), qget("q", ""), 20, force);
+        return respond(res, 200, force ? 0 : 60);
       }
 
       if (path === "/api/search") {
-        return jsonResp({ results: await searchSymbols(qget("q", "")) }, 200, 60);
+        return respond({ results: await searchSymbols(qget("q", "")) }, 200, 60);
       }
 
-      return jsonResp({ error: "Endpoint not found" }, 404);
+      return respond({ error: "Endpoint not found" }, 404);
     } catch (err) {
-      return jsonResp({ error: `Edge API 錯誤：${err.message || err}` }, 500);
+      console.error("[Worker Error]", path, err?.stack || err?.message || err);
+      return respond({ error: "伺服器暫時無法處理請求，請稍後再試" }, 500);
     }
   },
 };

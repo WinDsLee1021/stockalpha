@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from analytics import (
     analyze_fund_flows,
@@ -20,6 +20,8 @@ from analytics import (
     build_market_verdict,
 )
 from market_data import (
+    ALLOWED_CHART_INTERVALS,
+    ALLOWED_CHART_RANGES,
     CACHE,
     fetch_batch_charts,
     fetch_live_quotes_batch,
@@ -32,8 +34,10 @@ from market_data import (
     search_symbols,
 )
 from watchlist_store import (
+    KNOWN_SYMBOLS,
     SCREENER_BASE_UNIVERSE,
     add_to_watchlist,
+    infer_market,
     load_watchlist,
     normalize_symbol,
     remove_from_watchlist,
@@ -42,10 +46,23 @@ from watchlist_store import (
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+MAX_JSON_BODY_BYTES = 65536
+ALLOWED_NEWS_TOPICS = ("all", "tw", "us", "stock")
 
 INDEX_SYMBOLS = ["^TWII", "0050.TW", "^GSPC", "^IXIC", "^DJI", "^SOX", "^RUT"]
 MACRO_SYMBOLS = ["^VIX", "^TNX", "DX-Y.NYB", "TWD=X", "GC=F", "CL=F", "BTC-USD"]
 SECTOR_SYMBOLS = ["SMH", "XLK", "XLC", "XLY", "XLF", "XLI", "XLE", "XLV", "XLP", "XLU", "XLRE", "TLT", "GLD", "HYG"]
+
+
+def _apply_twse_name(ch: Dict[str, Any], stock_map: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """Prefer TWSE T86 Traditional Chinese name for unknown .TW symbols over Yahoo's truncated English name."""
+    sym = ch.get("symbol", "")
+    if sym and sym not in KNOWN_SYMBOLS:
+        chip_rec = stock_map.get(sym)
+        if chip_rec and chip_rec.get("name"):
+            ch = dict(ch)
+            ch["name"] = chip_rec["name"]
+    return ch
 
 
 def _build_overview(force: bool = False) -> Dict[str, Any]:
@@ -60,7 +77,7 @@ def _build_overview(force: bool = False) -> Dict[str, Any]:
         f_charts = pool.submit(
             fetch_batch_charts,
             INDEX_SYMBOLS + MACRO_SYMBOLS + SECTOR_SYMBOLS + wl_syms[:12],
-            "6mo",
+            "1y",
             "1d",
             force,
             12,
@@ -101,13 +118,14 @@ def _build_overview(force: bool = False) -> Dict[str, Any]:
 
     verdict = build_market_verdict(indices_analyzed, vix_info, sentiment, tw_chips, fund_flows)
 
-    # Aggregate reversal radar alerts across indices + watchlist
+    # Aggregate reversal radar alerts across indices + watchlist (deduplicated)
     radar_alerts: List[Dict[str, Any]] = []
-    scan_syms = INDEX_SYMBOLS + wl_syms[:12]
+    scan_syms = list(dict.fromkeys(INDEX_SYMBOLS + wl_syms[:12]))
     for sym in scan_syms:
         ch = all_charts.get(sym)
         if not ch:
             continue
+        ch = _apply_twse_name(ch, stock_map)
         an = indices_analyzed.get(sym) or analyze_symbol(ch, tw_chip_info=stock_map.get(sym), include_series=False)
         for sig in an.get("reversals", []):
             radar_alerts.append({
@@ -150,8 +168,10 @@ def _build_overview(force: bool = False) -> Dict[str, Any]:
 def _build_watchlist(force: bool = False) -> Dict[str, Any]:
     wl = load_watchlist()
     syms = [w["symbol"] for w in wl]
+    if not syms:
+        return {"items": [], "count": 0, "market_status": get_market_status()}
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_charts = pool.submit(fetch_batch_charts, syms, "6mo", "1d", force, 10)
+        f_charts = pool.submit(fetch_batch_charts, syms, "1y", "1d", force, 10)
         f_chips = pool.submit(fetch_tw_chips, False)
         charts = f_charts.result()
         chips = f_chips.result()
@@ -170,6 +190,7 @@ def _build_watchlist(force: bool = False) -> Dict[str, Any]:
                 "error": True,
             })
             continue
+        ch = _apply_twse_name(ch, stock_map)
         # Respect user/saved custom name if provided
         if meta.get("name"):
             ch = dict(ch)
@@ -185,21 +206,38 @@ def _build_stock_detail(symbol: str, range_str: str = "6mo", interval: str = "1d
     if not sym:
         return {"error": "無效的股票代號"}
 
+    if range_str not in ALLOWED_CHART_RANGES:
+        range_str = "6mo"
+    if interval not in ALLOWED_CHART_INTERVALS:
+        interval = "1d"
+
     # Ensure enough history for MA60 & MACD even if user picks 1mo or 3mo display window
     fetch_range = "1y" if range_str in ("1mo", "3mo", "6mo") and interval == "1d" else (
         "5y" if interval == "1wk" else range_str
     )
 
+    is_tw = infer_market(sym) == "TW"
     with ThreadPoolExecutor(max_workers=3) as pool:
         f_chart = pool.submit(fetch_yahoo_chart, sym, fetch_range, interval, force)
-        f_chips = pool.submit(fetch_tw_chips, False)
+        f_chips = pool.submit(fetch_tw_chips, False) if is_tw else None
         f_live = pool.submit(fetch_live_quotes_batch, [sym], sym, force)
         ch = f_chart.result()
-        chips = f_chips.result()
+        chips = f_chips.result() if f_chips is not None else {}
         live_map = f_live.result()
+
+    # Fallback .TW -> .TWO for 4-6 digit OTC stocks entered without suffix (e.g. 3293 -> 3293.TWO)
+    if not ch and sym.endswith(".TW"):
+        alt = sym[:-3] + ".TWO"
+        ch = fetch_yahoo_chart(alt, fetch_range, interval, force)
+        if ch:
+            sym = alt
+            live_map = fetch_live_quotes_batch([sym], sym, force)
 
     if not ch:
         return {"error": f"無法取得 {sym} 的報價資料，請確認代號是否正確（台股請輸入如 2330 或 2330.TW，美股如 NVDA）"}
+
+    stock_map = chips.get("stock_map") or {}
+    ch = _apply_twse_name(ch, stock_map)
 
     live_q = live_map.get(sym)
     if live_q and live_q.get("price", 0) > 0:
@@ -210,7 +248,6 @@ def _build_stock_detail(symbol: str, range_str: str = "6mo", interval: str = "1d
             ch["change"] = live_q["change"]
             ch["change_pct"] = live_q["change_pct"]
 
-    stock_map = chips.get("stock_map") or {}
     an = analyze_symbol(ch, tw_chip_info=stock_map.get(sym), include_series=True)
     if live_q:
         an["live"] = {
@@ -244,7 +281,7 @@ def _build_screener(market: str = "all", preset: str = "all", force: bool = Fals
     universe = list(dict.fromkeys(wl_syms + SCREENER_BASE_UNIVERSE))
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f_charts = pool.submit(fetch_batch_charts, universe, "6mo", "1d", force, 12)
+        f_charts = pool.submit(fetch_batch_charts, universe, "1y", "1d", force, 12)
         f_chips = pool.submit(fetch_tw_chips, False)
         charts = f_charts.result()
         chips = f_chips.result()
@@ -255,6 +292,7 @@ def _build_screener(market: str = "all", preset: str = "all", force: bool = Fals
         ch = charts.get(sym)
         if not ch:
             continue
+        ch = _apply_twse_name(ch, stock_map)
         an = analyze_symbol(ch, tw_chip_info=stock_map.get(sym), include_series=False)
         if market in ("TW", "US") and an["market"] != market:
             continue
@@ -322,6 +360,7 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -341,27 +380,43 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(data)
 
-    def _read_json_body(self) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        if length <= 0:
+    def _read_json_body(self) -> Optional[Dict[str, Any]]:
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError:
+            self.close_connection = True
+            self._send_json({"error": "無效的 Content-Length 標頭"}, status=400)
+            return None
+        if length < 0:
+            self.close_connection = True
+            self._send_json({"error": "無效的請求長度"}, status=400)
+            return None
+        if length > MAX_JSON_BODY_BYTES:
+            self.close_connection = True
+            self._send_json({"error": "請求內容過大（上限 64KB）"}, status=413)
+            return None
+        if length == 0:
             return {}
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
         try:
-            return json.loads(raw)
+            parsed = json.loads(raw)
         except Exception:
             return {}
+        return parsed if isinstance(parsed, dict) else {}
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        qs = urllib.parse.parse_qs(parsed.query)
+        qs = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
 
         def qget(key: str, default: str = "") -> str:
             vals = qs.get(key)
-            return vals[0] if vals else default
+            return vals[0] if (vals and vals[0] != "") else default
 
         force = qget("force", "0") in ("1", "true", "yes")
 
@@ -403,9 +458,19 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
                 self._send_json(_build_watchlist(force=force))
                 return
             if path == "/api/stock":
-                sym = qget("symbol", "2330.TW")
+                if "symbol" in qs:
+                    sym = (qs["symbol"][0] or "").strip()
+                    if not sym:
+                        self._send_json({"error": "請提供有效的股票代號"}, status=400)
+                        return
+                else:
+                    sym = "2330.TW"
                 rng = qget("range", "6mo")
                 itv = qget("interval", "1d")
+                if rng not in ALLOWED_CHART_RANGES:
+                    rng = "6mo"
+                if itv not in ALLOWED_CHART_INTERVALS:
+                    itv = "1d"
                 res = _build_stock_detail(sym, range_str=rng, interval=itv, force=force)
                 self._send_json(res, status=404 if "error" in res else 200)
                 return
@@ -417,8 +482,9 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
                 self._send_json(_build_screener(market=mkt, preset=preset, force=force))
                 return
             if path == "/api/news":
-                topic = qget("topic", "all")
-                query = qget("q", "") or None
+                raw_topic = qget("topic", "all").strip().lower()
+                topic = raw_topic if raw_topic in ALLOWED_NEWS_TOPICS else "all"
+                query = qget("q", "").strip() or None
                 self._send_json(fetch_news(topic=topic, query=query, limit=20, force=force))
                 return
             if path == "/api/search":
@@ -427,14 +493,16 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
-        except Exception as exc:
+        except Exception:
             traceback.print_exc()
-            self._send_json({"error": f"伺服器處理錯誤：{exc}"}, status=500)
+            self._send_json({"error": "伺服器暫時發生錯誤，請稍後再試"}, status=500)
 
     def do_POST(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         body = self._read_json_body()
+        if body is None:
+            return
 
         try:
             if path == "/api/watchlist/add":
@@ -453,6 +521,9 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
                 if not ch:
                     self._send_json({"error": f"找不到標的「{raw_sym}」，請確認台股代號（如 2330）或美股代號（如 NVDA）"}, status=404)
                     return
+                if not body.get("name") and sym not in KNOWN_SYMBOLS and sym.endswith(".TW"):
+                    chips = fetch_tw_chips(False)
+                    ch = _apply_twse_name(ch, chips.get("stock_map") or {})
                 name = body.get("name") or ch.get("name")
                 sector = body.get("sector") or ch.get("sector")
                 add_to_watchlist(sym, name=name, sector=sector)
@@ -471,9 +542,9 @@ class PulseAlphaHandler(BaseHTTPRequestHandler):
                 return
 
             self.send_error(HTTPStatus.NOT_FOUND, "Endpoint not found")
-        except Exception as exc:
+        except Exception:
             traceback.print_exc()
-            self._send_json({"error": f"伺服器處理錯誤：{exc}"}, status=500)
+            self._send_json({"error": "伺服器暫時發生錯誤，請稍後再試"}, status=500)
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:

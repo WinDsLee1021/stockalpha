@@ -102,11 +102,21 @@ def _rsi(closes: List[float], period: int = 14) -> List[Optional[float]]:
 
     avg_gain = sum(gains[:period]) / period
     avg_loss = sum(losses[:period]) / period
-    out[period] = 100.0 if avg_loss == 0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+    if avg_gain == 0 and avg_loss == 0:
+        out[period] = 50.0
+    elif avg_loss == 0:
+        out[period] = 100.0
+    else:
+        out[period] = 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
     for i in range(period, len(gains)):
         avg_gain = (avg_gain * (period - 1) + gains[i]) / period
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
-        out[i + 1] = 100.0 if avg_loss == 0 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+        if avg_gain == 0 and avg_loss == 0:
+            out[i + 1] = 50.0
+        elif avg_loss == 0:
+            out[i + 1] = 100.0
+        else:
+            out[i + 1] = 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
     return out
 
 
@@ -550,8 +560,8 @@ def analyze_symbol(
     if bb_pb is not None:
         if 0.50 <= bb_pb <= 0.85:
             bb_score += 18  # Healthy upper-half trend
-        elif 0.0 <= bb_pb < 0.20:
-            bb_score += 8   # Mean-reversion bounce zone
+        elif bb_pb < 0.20:
+            bb_score += 8   # Mean-reversion bounce zone (incl. < 0 below lower band)
         elif bb_pb > 0.95:
             bb_score -= 5   # Stretched
         elif 0.20 <= bb_pb < 0.45:
@@ -630,7 +640,7 @@ def analyze_symbol(
     # 3-Horizon Trading Strategy Recommendations (短線 / 波段 / 長線)
     # -----------------------------------------------------------------------
     a = atr0 if (atr0 and atr0 > 0) else price * 0.022
-    dec = 2 if price < 500 else 1
+    dec = 4 if price < 1 else (2 if price < 500 else 1)
 
     # Short-term (1-5 trading days) with strict stop < entry_lo <= price < tp guardrail
     short_stop = round(max(price * 0.90, min(price * 0.985, min(price - 1.25 * a, support_1 * 0.992))), dec)
@@ -643,7 +653,7 @@ def analyze_symbol(
         short_action = "勿追高・分批獲利"
         short_bias = "caution"
         short_note = f"短線指標偏熱（RSI {r0 or 50:.0f} / 布林%B {(bb_pb or 0.5)*100:.0f}%），建議等拉回 5 日線 ({_r(m5, dec)}) 附近再承接，持有者可設 {short_stop} 移動停利。"
-    elif any(s["type"] == "bullish" for s in reversals) and ai_score >= 52:
+    elif any(s["type"] == "bullish" for s in reversals) and ai_score >= 52 and short_rr >= 1.0:
         short_action = "順勢偏多操作"
         short_bias = "bullish"
         short_note = f"出現多頭反轉訊號，建議於 {short_entry_lo}–{short_entry_hi} 區間分批進場，短線目標看 {short_tp}，嚴守停損 {short_stop}（風報比 1:{short_rr}）。"
@@ -668,7 +678,10 @@ def analyze_symbol(
     if trend_score >= 65 and mom_score >= 58:
         swing_action = "沿月線波段續抱 / 拉回加碼"
         swing_bias = "bullish"
-        swing_note = f"中線多頭排列完整（月線 {_r(m20, dec)} / 季線 {_r(m60, dec)}），建議拉回月線附近 ({swing_entry_lo}–{round(m20 or price, dec)}) 分 2–3 批佈局，波段目標 {swing_tp}，跌破季線/防守點 {swing_stop} 退場。"
+        sw_m20_r = round(m20 or price, dec)
+        sw_z_lo = min(swing_entry_lo, sw_m20_r)
+        sw_z_hi = max(swing_entry_lo, sw_m20_r)
+        swing_note = f"中線多頭排列完整（月線 {_r(m20, dec)} / 季線 {_r(m60, dec)}），建議拉回月線附近 ({sw_z_lo}–{sw_z_hi}) 分 2–3 批佈局，波段目標 {swing_tp}，跌破季線/防守點 {swing_stop} 退場。"
     elif trend_score <= 38:
         swing_action = "保守減碼・靜待打底"
         swing_bias = "bearish"
@@ -679,7 +692,7 @@ def analyze_symbol(
         swing_note = f"波段處於整理轉換期，重點觀察上方壓力 {round(resistance_1, dec)} 帶量突破或回測季線 ({_r(m60, dec)}) 支撐表現，建議先以 30%–50% 試單。"
 
     # Long-term (3-12 months)
-    long_defense = round(min(m120 or support_2, support_2) * 0.95, dec)
+    long_defense = round(max(price * 0.72, min(m120 or support_2, support_2) * 0.95), dec)
     dist_m60 = ((price / m60 - 1) * 100.0) if m60 else 0.0
     dist_52h = ((price / chart_data["fifty_two_week_high"] - 1) * 100.0) if chart_data.get("fifty_two_week_high") else 0.0
 
@@ -790,7 +803,10 @@ def analyze_symbol(
 
     if ai_score >= 72:
         action_short = "▲▲ 積極偏多"
-        action_detail = f"多方動能強勁（多方勝率 {bull_pct}%），建議順勢偏多操作，拉回 {round(m5 or support_1, dec)}–{round(support_1, dec)} 分批承接，波段目標看 {swing_tp}。"
+        pb_lo = round(min(m5 or support_1, support_1), dec)
+        pb_hi = round(max(m5 or support_1, support_1), dec)
+        pb_zone = f"{pb_lo}" if pb_lo == pb_hi else f"{pb_lo}–{pb_hi}"
+        action_detail = f"多方動能強勁（多方勝率 {bull_pct}%），建議順勢偏多操作，拉回 {pb_zone} 分批承接，波段目標看 {swing_tp}。"
     elif ai_score >= 58:
         action_short = "▲ 偏多佈局"
         action_detail = f"整體趨勢偏多（多方 {bull_pct}%），採買黑不買紅策略，沿支撐 {round(support_1, dec)} 附近佈局，嚴守防守點 {swing_stop}。"
@@ -910,6 +926,7 @@ def analyze_symbol(
 
     if include_series:
         series = []
+        s_dec = max(3, dec)
         for idx, bar in enumerate(candles):
             series.append({
                 "time": bar["time"],
@@ -918,12 +935,12 @@ def analyze_symbol(
                 "low": bar["low"],
                 "close": bar["close"],
                 "volume": bar["volume"],
-                "ma5": _r(ma5[idx], 3),
-                "ma20": _r(ma20[idx], 3),
-                "ma60": _r(ma60[idx], 3),
-                "bb_upper": _r(bb["upper"][idx], 3),
-                "bb_middle": _r(bb["middle"][idx], 3),
-                "bb_lower": _r(bb["lower"][idx], 3),
+                "ma5": _r(ma5[idx], s_dec),
+                "ma20": _r(ma20[idx], s_dec),
+                "ma60": _r(ma60[idx], s_dec),
+                "bb_upper": _r(bb["upper"][idx], s_dec),
+                "bb_middle": _r(bb["middle"][idx], s_dec),
+                "bb_lower": _r(bb["lower"][idx], s_dec),
                 "dif": _r(macd["dif"][idx], 4),
                 "dea": _r(macd["dea"][idx], 4),
                 "hist": _r(macd["hist"][idx], 4),

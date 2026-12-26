@@ -1307,7 +1307,7 @@ button {
 /* Indices Cards */
 .indices-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
   gap: 12px;
 }
 
@@ -2157,4 +2157,20 @@ button {
   .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .main-chart-box { height: 310px; }
   .orderbook-grid { grid-template-columns: 1fr; }
+  .table-wrap {
+    position: relative;
+    padding-right: 22px;
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  }
+  .table-wrap::before {
+    content: "← 左右滑動查看完整欄位 →";
+    display: block;
+    position: sticky;
+    left: 0;
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+    letter-spacing: 0.02em;
+  }
 }

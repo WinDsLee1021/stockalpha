@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import email.utils
+import html
 import json
 import re
 import ssl
@@ -126,6 +127,10 @@ def get_market_status() -> Dict[str, Any]:
 # Yahoo Finance OHLCV & Search
 # ---------------------------------------------------------------------------
 
+ALLOWED_CHART_RANGES = ("1mo", "3mo", "6mo", "1y", "2y", "5y")
+ALLOWED_CHART_INTERVALS = ("1d", "1wk")
+
+
 def fetch_yahoo_chart(
     symbol: str,
     range_str: str = "6mo",
@@ -134,6 +139,10 @@ def fetch_yahoo_chart(
 ) -> Optional[Dict[str, Any]]:
     """Fetch OHLCV candles and quote metadata from Yahoo Finance."""
     sym = normalize_symbol(symbol)
+    if range_str not in ALLOWED_CHART_RANGES:
+        range_str = "6mo"
+    if interval not in ALLOWED_CHART_INTERVALS:
+        interval = "1d"
     cache_key = f"yf:{sym}:{range_str}:{interval}"
     if not force:
         cached = CACHE.get(cache_key)
@@ -685,6 +694,23 @@ def _classify_news_sentiment(title: str) -> str:
     return "neutral"
 
 
+def _format_rel_ts(ts: float) -> str:
+    if not ts or ts <= 0:
+        return ""
+    diff_min = max(0, int((time.time() - ts) / 60))
+    if diff_min < 1:
+        return "剛剛"
+    if diff_min < 60:
+        return f"{diff_min} 分鐘前"
+    if diff_min < 1440:
+        return f"{diff_min // 60} 小時前"
+    return f"{diff_min // 1440} 天前"
+
+
+def _strip_html_tags(s: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", str(s or ""))).strip()
+
+
 def _format_pub_time(pub_date: str) -> Tuple[str, float]:
     if not pub_date:
         return "", 0.0
@@ -693,37 +719,79 @@ def _format_pub_time(pub_date: str) -> Tuple[str, float]:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=dt.timezone.utc)
         ts = parsed.timestamp()
-        diff_min = int((time.time() - ts) / 60)
-        if diff_min < 1:
-            rel = "剛剛"
-        elif diff_min < 60:
-            rel = f"{diff_min} 分鐘前"
-        elif diff_min < 1440:
-            rel = f"{diff_min // 60} 小時前"
-        else:
-            rel = f"{diff_min // 1440} 天前"
-        return rel, ts
+        return _format_rel_ts(ts), ts
     except Exception:
         return pub_date[:16], 0.0
 
 
-def fetch_news(topic: str = "all", query: Optional[str] = None, limit: int = 18, force: bool = False) -> Dict[str, Any]:
-    """Fetch financial news from Google News RSS (zh-TW)."""
-    cache_key = f"news:{topic}:{query or ''}:{limit}"
-    if not force:
-        cached = CACHE.get(cache_key)
-        if cached is not None:
-            return cached
+def _fetch_cnyes_list(category: str, limit: int = 15) -> List[Dict[str, Any]]:
+    url = f"https://api.cnyes.com/media/api/v1/newslist/category/{category}?limit={limit}"
+    data = _http_get_json(url, timeout=5.0)
+    arr = (data.get("items") or {}).get("data") or []
+    out: List[Dict[str, Any]] = []
+    for x in arr:
+        title = _strip_html_tags(x.get("title", ""))
+        if not title:
+            continue
+        ts = float(x.get("publishAt") or 0)
+        news_id = x.get("newsId")
+        out.append({
+            "title": title,
+            "link": f"https://news.cnyes.com/news/id/{news_id}" if news_id else "https://news.cnyes.com/",
+            "source": "鉅亨網 Anue",
+            "published_rel": _format_rel_ts(ts),
+            "published_ts": ts,
+            "sentiment": _classify_news_sentiment(title),
+        })
+    return out
 
-    if query:
-        search_q = query
-    elif topic == "tw":
-        search_q = "台股 OR 台積電 OR 外資 OR 加權指數"
-    elif topic == "us":
-        search_q = "美股 OR 輝達 OR 聯準會 OR 標普500 OR 那斯達克"
-    else:
-        search_q = "台股 OR 美股 OR 聯準會 OR 費半 OR AI概念股"
 
+def _fetch_cnyes_search(q: str, limit: int = 15) -> List[Dict[str, Any]]:
+    url = "https://api.cnyes.com/media/api/v1/search?" + urllib.parse.urlencode({"q": q, "limit": limit})
+    data = _http_get_json(url, timeout=5.0)
+    arr = (data.get("items") or {}).get("data") or []
+    out: List[Dict[str, Any]] = []
+    for x in arr:
+        title = _strip_html_tags(x.get("title", ""))
+        if not title:
+            continue
+        ts = float(x.get("publishAt") or 0)
+        news_id = x.get("newsId")
+        out.append({
+            "title": title,
+            "link": f"https://news.cnyes.com/news/id/{news_id}" if news_id else "https://news.cnyes.com/",
+            "source": "鉅亨網 Anue",
+            "published_rel": _format_rel_ts(ts),
+            "published_ts": ts,
+            "sentiment": _classify_news_sentiment(title),
+        })
+    return out
+
+
+def _fetch_yahoo_news(q: str, limit: int = 10) -> List[Dict[str, Any]]:
+    url = (
+        "https://query1.finance.yahoo.com/v1/finance/search?"
+        + urllib.parse.urlencode({"q": q, "quotesCount": 0, "newsCount": limit})
+    )
+    data = _http_get_json(url, timeout=5.0)
+    out: List[Dict[str, Any]] = []
+    for x in data.get("news") or []:
+        title = str(x.get("title") or "").strip()
+        if not title:
+            continue
+        ts = float(x.get("providerPublishTime") or 0)
+        out.append({
+            "title": title,
+            "link": str(x.get("link") or "https://finance.yahoo.com/").strip(),
+            "source": str(x.get("publisher") or "Yahoo Finance").strip(),
+            "published_rel": _format_rel_ts(ts),
+            "published_ts": ts,
+            "sentiment": _classify_news_sentiment(title),
+        })
+    return out
+
+
+def _fetch_google_news_rss(search_q: str, limit: int = 18) -> List[Dict[str, Any]]:
     url = (
         "https://news.google.com/rss/search?"
         + urllib.parse.urlencode({
@@ -733,46 +801,200 @@ def fetch_news(topic: str = "all", query: Optional[str] = None, limit: int = 18,
             "ceid": "TW:zh-Hant",
         })
     )
-
     items: List[Dict[str, Any]] = []
-    try:
-        xml_text = _http_get_text(url, timeout=9.0)
-        root = ET.fromstring(xml_text)
-        seen_titles = set()
-        for item in root.findall(".//item"):
-            raw_title = (item.findtext("title") or "").strip()
-            link = (item.findtext("link") or "").strip()
-            pub_date = (item.findtext("pubDate") or "").strip()
-            source_el = item.find("source")
-            source = source_el.text.strip() if source_el is not None and source_el.text else ""
-            # Remove trailing " - Source" from Google News title
-            clean_title = re.sub(r"\s*-\s*[^-]+$", "", raw_title).strip() if source else raw_title
-            if not clean_title or clean_title in seen_titles:
+    xml_text = _http_get_text(url, timeout=8.0)
+    root = ET.fromstring(xml_text)
+    for item in root.findall(".//item"):
+        raw_title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        pub_date = (item.findtext("pubDate") or "").strip()
+        source_el = item.find("source")
+        source = source_el.text.strip() if source_el is not None and source_el.text else ""
+        clean_title = re.sub(r"\s*-\s*[^-]+$", "", raw_title).strip() if source else raw_title
+        if not clean_title:
+            continue
+        rel_time, ts = _format_pub_time(pub_date)
+        items.append({
+            "title": clean_title,
+            "link": link,
+            "source": source or "財經新聞",
+            "published_rel": rel_time,
+            "published_ts": ts,
+            "sentiment": _classify_news_sentiment(clean_title),
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+_NEWS_STOP_TOKENS = {"股價", "新聞", "etf", "adr", "inc", "corp", "co", "ltd", "holdings", "the", "and", "or"}
+
+
+def _extract_news_keywords(query: str) -> Tuple[List[str], List[str]]:
+    """Extract (full_phrases, sub_tokens) from a user or stock news query."""
+    parts = [re.sub(r"股價", "", p).strip() for p in re.split(r"\s+OR\s+", query, flags=re.IGNORECASE)]
+    phrases = [p.lower() for p in parts if p]
+    tokens: List[str] = []
+    seen = set()
+    for p in phrases:
+        for tok in re.split(r"[\s()/、,，]+", p):
+            tok = tok.strip()
+            if len(tok) < 2 or tok in _NEWS_STOP_TOKENS or tok in seen:
                 continue
-            seen_titles.add(clean_title)
-            rel_time, ts = _format_pub_time(pub_date)
-            sentiment = _classify_news_sentiment(clean_title)
-            items.append({
-                "title": clean_title,
-                "link": link,
-                "source": source or "財經新聞",
-                "published_rel": rel_time,
-                "published_ts": ts,
-                "sentiment": sentiment,
-            })
-            if len(items) >= limit:
-                break
-        items.sort(key=lambda x: x["published_ts"], reverse=True)
+            seen.add(tok)
+            tokens.append(tok)
+    return phrases, tokens
+
+
+def _news_relevance_score(title: str, phrases: List[str], tokens: List[str]) -> int:
+    t = title.lower()
+    score = 0
+    matched_tokens = set()
+
+    def _hit(kw: str) -> bool:
+        if kw.isascii() and len(kw) <= 4:
+            return re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", t) is not None
+        return kw in t
+
+    for p in phrases:
+        if p and _hit(p):
+            score += 3
+            matched_tokens.add(p)
+    for tok in tokens:
+        if tok not in matched_tokens and _hit(tok):
+            score += 2
+            matched_tokens.add(tok)
+    return score
+
+
+def fetch_news(topic: str = "all", query: Optional[str] = None, limit: int = 18, force: bool = False) -> Dict[str, Any]:
+    """Fetch financial news from cnyes Anue + Yahoo Finance (with Google News RSS fallback)."""
+    norm_topic = (topic or "all").strip().lower()
+    if norm_topic not in ("all", "tw", "us", "stock"):
+        norm_topic = "all"
+    clean_query = (query or "").strip() or None
+
+    cache_key = f"news:{norm_topic}:{clean_query or ''}:{limit}"
+    if not force:
+        cached = CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    raw_items: List[Dict[str, Any]] = []
+    try:
+        if clean_query:
+            parts = [re.sub(r"股價", "", p).strip() for p in re.split(r"\s+OR\s+", clean_query, flags=re.IGNORECASE)]
+            parts = [p for p in parts if p]
+            primary_full = parts[0] if parts else clean_query
+            # For mixed Chinese+English names like "輝達 NVIDIA", cnyes works best with the leading term
+            cnyes_q = primary_full.split()[0] if (" " in primary_full and not primary_full.isascii()) else primary_full
+            ticker_q = parts[1] if len(parts) > 1 else primary_full
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_cn = pool.submit(_fetch_cnyes_search, cnyes_q, max(limit, 15))
+                f_yf = pool.submit(_fetch_yahoo_news, ticker_q, 10)
+                try:
+                    raw_items.extend(f_cn.result())
+                except Exception:
+                    pass
+                try:
+                    raw_items.extend(f_yf.result())
+                except Exception:
+                    pass
+        elif norm_topic == "tw":
+            try:
+                raw_items.extend(_fetch_cnyes_list("tw_stock", limit))
+            except Exception:
+                pass
+        elif norm_topic == "us":
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_cn = pool.submit(_fetch_cnyes_list, "us_stock", limit)
+                f_yf = pool.submit(_fetch_yahoo_news, "S&P 500 Nasdaq", 6)
+                try:
+                    raw_items.extend(f_cn.result())
+                except Exception:
+                    pass
+                try:
+                    raw_items.extend(f_yf.result())
+                except Exception:
+                    pass
+        else:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_tw = pool.submit(_fetch_cnyes_list, "tw_stock", max(12, limit))
+                f_us = pool.submit(_fetch_cnyes_list, "us_stock", max(12, limit))
+                try:
+                    raw_items.extend(f_tw.result())
+                except Exception:
+                    pass
+                try:
+                    raw_items.extend(f_us.result())
+                except Exception:
+                    pass
     except Exception:
         pass
+
+    # Dedup & relevance-rank when query is given, with Google News RSS fallback
+    if clean_query:
+        phrases, tokens = _extract_news_keywords(clean_query)
+        scored_existing = [
+            (it, _news_relevance_score(it["title"], phrases, tokens))
+            for it in raw_items
+            if it.get("title")
+        ]
+        matched_cnt = sum(1 for _, rel in scored_existing if rel > 0)
+        if matched_cnt < min(3, limit):
+            try:
+                rss_items = _fetch_google_news_rss(clean_query, limit=max(limit, 12))
+                raw_items.extend(rss_items)
+            except Exception:
+                pass
+
+        best_by_title: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+        for it in raw_items:
+            title = it.get("title", "")
+            if not title:
+                continue
+            rel = _news_relevance_score(title, phrases, tokens)
+            prev = best_by_title.get(title)
+            if prev is None or (rel, it.get("published_ts", 0.0)) > (prev[0], prev[1].get("published_ts", 0.0)):
+                best_by_title[title] = (rel, it)
+
+        all_entries = list(best_by_title.values())
+        relevant_entries = [(rel, it) for rel, it in all_entries if rel > 0]
+        chosen = relevant_entries if relevant_entries else all_entries
+        chosen.sort(key=lambda pair: (min(pair[0], 3), pair[1].get("published_ts", 0.0)), reverse=True)
+        items = [it for _, it in chosen[:limit]]
+    else:
+        if not raw_items:
+            if norm_topic == "tw":
+                rss_q = "台股 OR 台積電 OR 外資 OR 加權指數"
+            elif norm_topic == "us":
+                rss_q = "美股 OR 輝達 OR 聯準會 OR 標普500 OR 那斯達克"
+            else:
+                rss_q = "台股 OR 美股 OR 聯準會 OR 費半 OR AI概念股"
+            try:
+                raw_items = _fetch_google_news_rss(rss_q, limit=limit)
+            except Exception:
+                raw_items = []
+
+        seen_titles = set()
+        items = []
+        for it in sorted(raw_items, key=lambda x: x.get("published_ts", 0.0), reverse=True):
+            title = it.get("title", "")
+            if not title or title in seen_titles:
+                continue
+            seen_titles.add(title)
+            items.append(it)
+            if len(items) >= limit:
+                break
 
     bull_cnt = sum(1 for x in items if x["sentiment"] == "bullish")
     bear_cnt = sum(1 for x in items if x["sentiment"] == "bearish")
     neut_cnt = len(items) - bull_cnt - bear_cnt
 
     result = {
-        "topic": topic,
-        "query": query or "",
+        "topic": norm_topic,
+        "query": clean_query or "",
         "summary": {
             "total": len(items),
             "bullish": bull_cnt,
@@ -907,6 +1129,44 @@ def fetch_tw_mis_quotes(symbols: List[str], force: bool = False) -> Dict[str, Di
     return results
 
 
+def _fetch_prev_trading_close_5d(sym: str, force: bool = False) -> Optional[float]:
+    """Fetch previous trading day's close from Yahoo 5d/1d chart (fixes ^VIX 0.00% after close)."""
+    cache_key = f"prev5d:{sym}"
+    if not force:
+        cached = CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    encoded = urllib.parse.quote(sym, safe="")
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded}?interval=1d&range=5d&includePrePost=false"
+    try:
+        data = _http_get_json(url, timeout=5.0)
+        res_list = data.get("chart", {}).get("result")
+        if not res_list:
+            return None
+        res = res_list[0]
+        timestamps = res.get("timestamp") or []
+        quote = (res.get("indicators", {}).get("quote") or [{}])[0]
+        closes = quote.get("close") or []
+        daily_closes: List[float] = []
+        seen_dates: Dict[str, int] = {}
+        for i, ts in enumerate(timestamps):
+            if i >= len(closes) or closes[i] is None:
+                continue
+            d_str = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+            c_val = float(closes[i])
+            if d_str in seen_dates:
+                daily_closes[seen_dates[d_str]] = c_val
+            else:
+                seen_dates[d_str] = len(daily_closes)
+                daily_closes.append(c_val)
+        if len(daily_closes) >= 2 and daily_closes[-2] > 0:
+            return CACHE.set(cache_key, daily_closes[-2], 60.0)
+    except Exception:
+        return None
+    return None
+
+
 def fetch_us_live_quote(symbol: str, force: bool = False) -> Optional[Dict[str, Any]]:
     """Fetch fast 1-minute US/Global intraday quote including Pre-market & After-hours."""
     sym = normalize_symbol(symbol)
@@ -973,6 +1233,13 @@ def fetch_us_live_quote(symbol: str, force: bool = False) -> Optional[Dict[str, 
 
     if price <= 0:
         return None
+
+    # Yahoo 1m/1d returns chartPreviousClose == regularMarketPrice for ^VIX (and some symbols) after close.
+    # Resolve the true previous trading day close from 5d/1d daily bars.
+    if sym == "^VIX" or (not in_pre and abs(price - prev_close) < 1e-6):
+        daily_prev = _fetch_prev_trading_close_5d(sym, force=force)
+        if daily_prev and daily_prev > 0:
+            prev_close = daily_prev
 
     change = price - prev_close
     change_pct = (change / prev_close * 100.0) if prev_close else 0.0
